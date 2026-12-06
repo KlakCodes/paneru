@@ -17,6 +17,7 @@ import com.klakcodes.paneru.home.HomeScreen
 import com.klakcodes.paneru.home.LibraryViewModel
 import com.klakcodes.paneru.reader.ReaderScreen
 import com.klakcodes.paneru.reader.ReaderViewModel
+import com.klakcodes.paneru.reader.drawIntoShortEdgeCutouts
 import com.klakcodes.paneru.ui.theme.PaneruTheme
 
 class MainActivity : ComponentActivity() {
@@ -27,6 +28,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        window.drawIntoShortEdgeCutouts()
         if (savedInstanceState == null) openFromIntent(intent)
 
         setContent {

@@ -35,12 +35,16 @@ private enum class Kind { Tap, Drag, Pan, Pinch, Cancelled }
  * - **tap**: on the outer 30% a step forward or back, at once; in the middle, show or hide the controls,
  *   after the double-tap timeout, because a second tap there makes it a **double tap** (zoom in or out).
  *
+ * One-finger drags that start in [edgeZones] (the system's Back gesture zones and the edges the hidden
+ * system bars are swiped in from) neither pan nor turn the page; taps there count as usual.
+ *
  * Only the middle waits for a possible double tap, so edge taps stay instant. A gesture another element
  * took first (a bar, a button, the slider) is ignored.
  */
 internal suspend fun PointerInputScope.readerGestures(
     zoom: ReaderZoom,
     swipeThreshold: Float,
+    edgeZones: () -> EdgeInsets,
     actions: ReaderGestureActions,
 ) = coroutineScope {
     val doubleTapTimeout = viewConfiguration.doubleTapTimeoutMillis
@@ -53,6 +57,10 @@ internal suspend fun PointerInputScope.readerGestures(
 
     awaitEachGesture {
         val down = awaitFirstDown()
+        // A drag from a system edge zone belongs to the system (Back, or bringing in the bars).
+        val zones = edgeZones()
+        val fromEdge = down.position.x < zones.left || down.position.x > size.width - zones.right ||
+            down.position.y < zones.top || down.position.y > size.height - zones.bottom
         val waiting = pending?.isActive == true
         val secondTap = waiting &&
             down.uptimeMillis - pendingUpTime <= doubleTapTimeout &&
@@ -96,7 +104,7 @@ internal suspend fun PointerInputScope.readerGestures(
                 Kind.Tap -> {
                     travel += delta
                     if (travel.getDistance() > viewConfiguration.touchSlop) {
-                        kind = if (zoom.isZoomed && zoom.begin()) Kind.Pan else Kind.Drag
+                        kind = if (!fromEdge && zoom.isZoomed && zoom.begin()) Kind.Pan else Kind.Drag
                     }
                 }
                 Kind.Drag -> travel += delta
@@ -114,7 +122,7 @@ internal suspend fun PointerInputScope.readerGestures(
 
         when (kind) {
             Kind.Pinch, Kind.Pan -> zoom.end()
-            Kind.Drag -> if (abs(travel.x) > swipeThreshold) actions.onSwipe(travel.x < 0)
+            Kind.Drag -> if (!fromEdge && abs(travel.x) > swipeThreshold) actions.onSwipe(travel.x < 0)
             Kind.Tap -> {
                 val x = upPosition.x / size.width
                 when {

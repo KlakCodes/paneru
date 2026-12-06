@@ -23,11 +23,13 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import androidx.compose.foundation.layout.systemGestures
+import androidx.compose.foundation.layout.union
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -53,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import com.klakcodes.paneru.R
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,6 +86,9 @@ private data class PageFrame(
 fun ReaderScreen(state: ReaderState, viewModel: ReaderViewModel) {
     var showControls by remember { mutableStateOf(false) }
 
+    // Full screen while a comic is open, also in Edit panels. The system bars come and go with the controls.
+    FullScreenReading(showSystemBars = showControls && state.editor == null)
+
     // "Edit panels" takes over the screen, with no tap zones or swipes, and handles Back itself.
     val editor = state.editor
     val editPage = state.page
@@ -104,6 +110,10 @@ fun ReaderScreen(state: ReaderState, viewModel: ReaderViewModel) {
     // Gesture handlers outlive recompositions, so they read the latest direction through this.
     val rtl by rememberUpdatedState(state.direction == ReadingDirection.RightToLeft)
     val swipeThreshold = with(LocalDensity.current) { 64.dp.toPx() }
+    // Where a drag belongs to the system: the Back gesture zones down the sides with gesture navigation,
+    // and the edges a swipe brings the hidden system bars in from. Drags starting there don't turn the
+    // page or pan; taps there still count.
+    val edgeZones by rememberUpdatedState(systemEdgeZones())
 
     // Once the zoom comes to rest, draw what's on screen again from the full-size page, if that's sharper.
     val latest by rememberUpdatedState(state)
@@ -134,6 +144,7 @@ fun ReaderScreen(state: ReaderState, viewModel: ReaderViewModel) {
                 readerGestures(
                     zoom = zoom,
                     swipeThreshold = swipeThreshold,
+                    edgeZones = { edgeZones },
                     actions = ReaderGestureActions(
                         onEdgeTap = { right ->
                             zoom.reset() // also when there's nowhere left to go
@@ -228,7 +239,7 @@ private fun TopBar(title: String, onBack: () -> Unit) {
             .fillMaxWidth()
             .background(BarColour)
             .swallowTaps()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            .windowInsetsPadding(WindowInsets.controlsOverPage.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
             .padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -247,7 +258,7 @@ private fun BottomBar(state: ReaderState, viewModel: ReaderViewModel) {
             .fillMaxWidth()
             .background(BarColour)
             .swallowTaps()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+            .windowInsetsPadding(WindowInsets.controlsOverPage.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         val edited = state.layout?.isEdited == true
@@ -308,3 +319,18 @@ private fun BottomBar(state: ReaderState, viewModel: ReaderViewModel) {
 
 /** Stops taps on empty parts of a bar from reaching the page underneath and turning it. */
 private fun Modifier.swallowTaps() = pointerInput(Unit) { detectTapGestures { } }
+
+/** The system's edge zones in pixels: its gesture insets, and where the system bars are (even when hidden). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun systemEdgeZones(): EdgeInsets {
+    val insets = WindowInsets.systemGestures.union(WindowInsets.systemBarsIgnoringVisibility)
+    val density = LocalDensity.current
+    val direction = LocalLayoutDirection.current
+    return EdgeInsets(
+        left = insets.getLeft(density, direction).toFloat(),
+        top = insets.getTop(density).toFloat(),
+        right = insets.getRight(density, direction).toFloat(),
+        bottom = insets.getBottom(density).toFloat(),
+    )
+}

@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -89,7 +88,9 @@ fun EditPanelsScreen(page: Bitmap, editor: PanelEditSession, viewModel: ReaderVi
         Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .windowInsetsPadding(WindowInsets.safeDrawing),
+            // Full screen, but the page and toolbar stay clear of the system bars (even swiped in briefly)
+            // and of the cutout.
+            .windowInsetsPadding(WindowInsets.controlsOverPage),
     ) {
         EditCanvas(page, editor, viewModel, Modifier.weight(1f).fillMaxWidth())
         EditToolbar(editor, viewModel, onCancel = cancel)
