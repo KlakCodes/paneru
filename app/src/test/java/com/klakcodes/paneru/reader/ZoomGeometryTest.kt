@@ -285,4 +285,65 @@ class ZoomGeometryTest {
         val g = geometry(PanelRect.FullPage)
         assertNull(g.visibleArea(Zoom(1f, panX = 10_000f, panY = 0f)))
     }
+
+    // A camera hole across the top of the screen in portrait, and down the left side in landscape.
+    private val topCutout = EdgeInsets(top = 120f)
+
+    private fun cutoutGeometry(camera: PanelRect, safe: EdgeInsets = topCutout) =
+        ZoomGeometry(viewW, viewH, margin, pageW, pageH, camera, safe = safe)
+
+    @Test
+    fun noCutoutIsTheSameAsBefore() {
+        val panel = PanelRect(0.1f, 0.2f, 0.5f, 0.4f)
+        assertPlacement(geometry(panel).base, ZoomGeometry(viewW, viewH, margin, pageW, pageH, panel, safe = EdgeInsets.None).base)
+    }
+
+    @Test
+    fun panelsAreFittedClearOfTheCutout() {
+        // A wide panel, fitted by height on a short screen so the cutout matters.
+        val panel = PanelRect(0f, 0f, 1f, 0.9f)
+        val g = cutoutGeometry(panel)
+        val (_, top) = g.screenOf(Zoom.None, 0f, panel.top * pageH)
+        val (_, bottom) = g.screenOf(Zoom.None, 0f, panel.bottom * pageH)
+        assertTrue("panel top $top is under the cutout", top >= topCutout.top + margin - eps)
+        assertTrue(bottom <= viewH - margin + eps)
+        // Centred in the space below the cutout.
+        assertEquals(topCutout.top + (viewH - topCutout.top) / 2, (top + bottom) / 2, eps)
+    }
+
+    @Test
+    fun theWholePageIsFittedClearOfTheCutout() {
+        val g = cutoutGeometry(PanelRect.FullPage, EdgeInsets(left = 100f))
+        val (left, _) = g.screenOf(Zoom.None, 0f, 0f)
+        val (right, _) = g.screenOf(Zoom.None, pageW, 0f)
+        assertEquals(100f + margin, left, eps)
+        assertEquals(viewW - margin, right, eps)
+        assertTrue(g.clamp(Zoom.None).isNone)
+    }
+
+    @Test
+    fun zoomingOutStopsAtTheWholePageClearOfTheCutout() {
+        val g = cutoutGeometry(PanelRect(0f, 0f, 0.4f, 0.3f))
+        val out = g.zoomBy(Zoom.None, 0.01f, 100f, 100f)
+        assertPlacement(cutoutGeometry(PanelRect.FullPage).base, g.place(out))
+    }
+
+    @Test
+    fun panningCanBringTheTopOfThePageOutFromUnderTheCutout() {
+        val g = cutoutGeometry(PanelRect.FullPage)
+        val z = g.panBy(g.zoomBy(Zoom.None, 3f, 500f, 1000f), 0f, 100_000f)
+        // The page's top edge stops at the bottom of the cutout, so nothing is left hidden behind it.
+        assertEquals(topCutout.top, g.place(z).originY, eps)
+        // The bottom edge still reaches the bottom of the screen.
+        val z2 = g.panBy(z, 0f, -100_000f)
+        assertEquals(viewH, g.screenOf(z2, 0f, pageH).second, eps)
+    }
+
+    @Test
+    fun theNormalViewIsAllowedWithACutout() {
+        for (panel in listOf(PanelRect(0f, 0f, 0.3f, 0.2f), PanelRect(0.7f, 0.8f, 1f, 1f), PanelRect.FullPage)) {
+            assertTrue(cutoutGeometry(panel).clamp(Zoom.None).isNone)
+            assertTrue(cutoutGeometry(panel, EdgeInsets(left = 90f, right = 30f)).clamp(Zoom.None).isNone)
+        }
+    }
 }

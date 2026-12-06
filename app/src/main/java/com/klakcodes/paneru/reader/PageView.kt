@@ -5,6 +5,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateRectAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -61,16 +63,24 @@ fun PageView(
     )
     val dim by animateFloatAsState(if (spotlight) 0.88f else 0f, tween(300), label = "spotlight")
     val textMeasurer = rememberTextMeasurer()
+    // In full screen the page may be drawn under the camera hole, but it's fitted clear of it.
+    val cutout = WindowInsets.displayCutout
 
     Canvas(modifier) {
         val pageW = page.width.toFloat()
         val pageH = page.height.toFloat()
         val margin = 12.dp.toPx()
 
-        // The camera fitted on screen, with the reader's zoom on top.
+        // The camera fitted on screen clear of the cutout, with the reader's zoom on top.
         val geometry = ZoomGeometry(
             size.width, size.height, margin, pageW, pageH,
             PanelRect(camera.left, camera.top, camera.right, camera.bottom), maxScale,
+            EdgeInsets(
+                cutout.getLeft(this, layoutDirection).toFloat(),
+                cutout.getTop(this).toFloat(),
+                cutout.getRight(this, layoutDirection).toFloat(),
+                cutout.getBottom(this).toFloat(),
+            ),
         )
         onGeometry?.invoke(geometry)
         val placement = geometry.place(zoom)

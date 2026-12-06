@@ -45,6 +45,13 @@ data class Zoom(val factor: Float = 1f, val panX: Float = 0f, val panY: Float = 
     }
 }
 
+/** Distances in from each edge of the view, in pixels: the display cutout, or the system's gesture zones. */
+data class EdgeInsets(val left: Float = 0f, val top: Float = 0f, val right: Float = 0f, val bottom: Float = 0f) {
+    companion object {
+        val None = EdgeInsets()
+    }
+}
+
 /** The part of the page on screen: [rect] as 0..1 fractions of the page, [width] x [height] screen pixels. */
 data class VisibleArea(val rect: PanelRect, val width: Int, val height: Int)
 
@@ -56,6 +63,9 @@ data class VisibleArea(val rect: PanelRect, val width: Int, val height: Int)
  * @param pageWidth the page bitmap's size in pixels.
  * @param camera the part of the page the camera fits on screen (0..1 fractions).
  * @param maxScale the most screen pixels per page-bitmap pixel before the page looks soft.
+ * @param safe edges of the view to keep the page clear of (the camera hole): the camera fits inside the
+ *   rest, zooming out stops at the whole page fitted there, and panning stops at its edges. The page
+ *   may still be drawn under them when zoomed in or when a panel's surroundings are showing.
  */
 class ZoomGeometry(
     val viewWidth: Float,
@@ -65,8 +75,15 @@ class ZoomGeometry(
     val pageHeight: Float,
     val camera: PanelRect,
     maxScale: Float = Float.POSITIVE_INFINITY,
+    private val safe: EdgeInsets = EdgeInsets.None,
 ) {
-    /** The camera's own view, with no zoom: exactly what the reader showed before zoom existed. */
+    // The part of the view clear of the cutout. With no cutout, exactly the whole view.
+    private val safeWidth = viewWidth - safe.left - safe.right
+    private val safeHeight = viewHeight - safe.top - safe.bottom
+    private val safeCentreX = safe.left + safeWidth / 2
+    private val safeCentreY = safe.top + safeHeight / 2
+
+    /** The camera's own view, with no zoom, fitted clear of the cutout (with none, what the reader showed before zoom). */
     val base: PagePlacement = fit(camera)
 
     /** Furthest out: the whole page fitted on screen, or the camera's view if that's already further out. */
@@ -78,10 +95,10 @@ class ZoomGeometry(
     private fun fit(r: PanelRect): PagePlacement {
         val camW = (r.width * pageWidth).coerceAtLeast(1e-3f)
         val camH = (r.height * pageHeight).coerceAtLeast(1e-3f)
-        val scale = minOf((viewWidth - 2 * margin) / camW, (viewHeight - 2 * margin) / camH)
+        val scale = minOf((safeWidth - 2 * margin) / camW, (safeHeight - 2 * margin) / camH)
         val centreX = (r.left + r.right) / 2 * pageWidth
         val centreY = (r.top + r.bottom) / 2 * pageHeight
-        return PagePlacement(scale, viewWidth / 2 - centreX * scale, viewHeight / 2 - centreY * scale)
+        return PagePlacement(scale, safeCentreX - centreX * scale, safeCentreY - centreY * scale)
     }
 
     /** Where the page is drawn with [zoom] applied. */
@@ -114,7 +131,7 @@ class ZoomGeometry(
 
     /**
      * Keeps [zoom] within the limits and stops the page being dragged off into empty space. In each
-     * direction the page is kept covering the screen, or centred if it's smaller than the screen. The
+     * direction the page is kept covering the screen (clear of the cutout), or centred if it's smaller. The
      * camera's own view is always allowed (a panel at the page's edge shows space beside it). Zooming out
      * past it, that allowance fades away, so at the furthest out the whole page sits centred.
      */
@@ -127,7 +144,8 @@ class ZoomGeometry(
         val originX = clampAxis(
             origin = base.originX * factor + zoom.panX,
             scale = scale,
-            view = viewWidth,
+            size = safeWidth,
+            middle = safeCentreX,
             page = pageWidth,
             cameraCentre = (camera.left + camera.right) / 2 * pageWidth,
             towardsCamera = towardsCamera,
@@ -135,7 +153,8 @@ class ZoomGeometry(
         val originY = clampAxis(
             origin = base.originY * factor + zoom.panY,
             scale = scale,
-            view = viewHeight,
+            size = safeHeight,
+            middle = safeCentreY,
             page = pageHeight,
             cameraCentre = (camera.top + camera.bottom) / 2 * pageHeight,
             towardsCamera = towardsCamera,
@@ -143,11 +162,14 @@ class ZoomGeometry(
         return Zoom(factor, originX - base.originX * factor, originY - base.originY * factor)
     }
 
-    /** One direction of [clamp], in page pixels: where the screen's centre may look. Returns the page's origin. */
-    private fun clampAxis(origin: Float, scale: Float, view: Float, page: Float, cameraCentre: Float, towardsCamera: Float): Float {
-        val half = view / 2 / scale // half the screen, in page pixels
-        val centre = (view / 2 - origin) / scale // the page pixel at the screen's centre
-        // Page rule: cover the screen with the page, or centre a page smaller than the screen.
+    /**
+     * One direction of [clamp], in page pixels: where the middle of the safe area ([size] pixels across,
+     * centred on [middle]) may look. Returns the page's origin.
+     */
+    private fun clampAxis(origin: Float, scale: Float, size: Float, middle: Float, page: Float, cameraCentre: Float, towardsCamera: Float): Float {
+        val half = size / 2 / scale // half the safe area, in page pixels
+        val centre = (middle - origin) / scale // the page pixel in the middle of the safe area
+        // Page rule: cover the safe area with the page, or centre a page smaller than it.
         val lo: Float
         val hi: Float
         if (2 * half >= page) {
@@ -160,7 +182,7 @@ class ZoomGeometry(
         // The camera's view is allowed too, fading out when zooming out past it.
         val reference = cameraCentre.coerceIn(lo, hi) + (cameraCentre - cameraCentre.coerceIn(lo, hi)) * towardsCamera
         val allowed = centre.coerceIn(minOf(lo, reference), maxOf(hi, reference))
-        return view / 2 - allowed * scale
+        return middle - allowed * scale
     }
 
     /** The part of the page on screen with [zoom] applied, or null if none of it is. */
