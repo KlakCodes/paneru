@@ -12,6 +12,10 @@ package com.klakcodes.paneru.panels
  *     cut the region into rows and repeat on each row, top to bottom.
  *  4. Otherwise look for full-height vertical gutters and cut into columns, ordered
  *     left-to-right for Western comics or right-to-left for manga.
+ *     Speech bubbles and caption boxes often lie across a gutter, putting ink on every line of it. So when
+ *     no clean gutter is found, rows and then columns are looked for again, allowing a gutter to be partly
+ *     blocked as long as it runs between panel borders and nothing crossing it is shaped like a panel (see
+ *     [bubbleGutters]). Bubble-crossed rows are tried before clean columns, to keep rows-first order.
  *  5. A region that can't be cut any further is checked once more for separate shapes:
  *     slanted or irregular panels have no straight gutter, but each one is its own
  *     connected blob of ink. If the region splits cleanly into a few big blobs, each
@@ -39,6 +43,30 @@ class PanelDetector(private val config: Config = Config()) {
         val maxBlobOverlap: Float = 0.3f,
         /** Stops runaway recursion on very busy pages. */
         val maxDepth: Int = 10,
+        /**
+         * Speech bubbles across gutters: a gutter line may be blocked (by bubbles or caption boxes) for at most
+         * this share of its length. Only tried when no clean gutter is found. Generous, because the real guards
+         * are that the gutter is clear at both ends, has panel borders either side, and that nothing crossing
+         * it has a panel's straight edge.
+         */
+        val maxBubbleBlock: Float = 0.7f,
+        /**
+         * The lines either side of a bubble-crossed gutter must be panel borders: at least this share solid
+         * (ink, or covered by a bubble lying across the border).
+         */
+        val borderSolidFraction: Float = 0.9f,
+        /**
+         * Something crossing a gutter with a straight edge longer than this share of the region is another
+         * panel's border, not a bubble or caption, so the gutter isn't cut there.
+         */
+        val maxBubbleEdgeFraction: Float = 0.3f,
+        /** Each side of a bubble-crossed gutter must be at least this share of the region. */
+        val minBubbleSideFraction: Float = 0.08f,
+        /**
+         * Background walled in on all sides still counts as gutter if it's at most this thin (share of the
+         * page's longer side): a stretch of gutter trapped between two bubbles. A panel's sky is far thicker.
+         */
+        val maxGutterFraction: Float = 0.04f,
     )
 
     fun detect(image: GrayImage, direction: ReadingDirection): PageLayout {
@@ -54,8 +82,10 @@ class PanelDetector(private val config: Config = Config()) {
         val longSide = maxOf(w, h)
         val minGap = maxOf(2, (config.minGapFraction * longSide).toInt())
         val minArea = config.minPanelAreaFraction * w * h
+        val outside = outsideMask(ink, w, h)
+        val open = openMask(ink, outside, w, h, maxThin = maxOf(minGap, (config.maxGutterFraction * longSide).toInt()))
         val cuts = mutableListOf<Region>()
-        cut(ink, w, Region(0, 0, w, h), direction, minGap, depth = 0, out = cuts)
+        cut(Masks(ink, outside, open), w, Region(0, 0, w, h), direction, minGap, depth = 0, out = cuts)
         val regions = cuts.flatMap { splitIntoBlobs(ink, w, it, direction, minArea) }
 
         val pad = (config.paddingFraction * longSide).toInt()
@@ -74,8 +104,14 @@ class PanelDetector(private val config: Config = Config()) {
         return if (panels.size <= 1) PageLayout.fullPage() else PageLayout(panels, isFullPage = false)
     }
 
+    /**
+     * What the detector knows about each pixel. [outside]: page background connected to the page edge.
+     * [open]: [outside], plus thin walled-in background (gutter trapped between bubbles).
+     */
+    private class Masks(val ink: BooleanArray, val outside: BooleanArray, val open: BooleanArray)
+
     private fun cut(
-        ink: BooleanArray,
+        masks: Masks,
         w: Int,
         region: Region,
         direction: ReadingDirection,
@@ -83,26 +119,197 @@ class PanelDetector(private val config: Config = Config()) {
         depth: Int,
         out: MutableList<Region>,
     ) {
+        val ink = masks.ink
         val r = trim(ink, w, region) ?: return // empty region: nothing on it
         if (depth >= config.maxDepth) {
             out += r
             return
         }
 
-        val rows = segments(ink, w, r, horizontalLines = true, minGap = minGap)
-        if (rows.size > 1) {
-            for (seg in rows) cut(ink, w, Region(r.x0, seg.start, r.x1, seg.end), direction, minGap, depth + 1, out)
-            return
+        fun cutRows(rows: List<Span>) {
+            for (seg in rows) cut(masks, w, Region(r.x0, seg.start, r.x1, seg.end), direction, minGap, depth + 1, out)
+        }
+        fun cutColumns(columns: List<Span>) {
+            val ordered = if (direction == ReadingDirection.RightToLeft) columns.reversed() else columns
+            for (seg in ordered) cut(masks, w, Region(seg.start, r.y0, seg.end, r.y1), direction, minGap, depth + 1, out)
         }
 
+        // Clean gutters first. Bubble-crossed rows come before clean columns: otherwise a bubble blocking a
+        // row gutter would let a column gutter cut first, and the panels would come out column by column.
+        val rows = segments(ink, w, r, horizontalLines = true, minGap = minGap)
+        if (rows.size > 1) return cutRows(rows)
+        val bubbleRows = bubbleGutters(masks, w, r, horizontalLines = true, minGap = minGap)
+        if (bubbleRows.size > 1) return cutRows(bubbleRows)
         val columns = segments(ink, w, r, horizontalLines = false, minGap = minGap)
-        if (columns.size > 1) {
-            val ordered = if (direction == ReadingDirection.RightToLeft) columns.reversed() else columns
-            for (seg in ordered) cut(ink, w, Region(seg.start, r.y0, seg.end, r.y1), direction, minGap, depth + 1, out)
-            return
-        }
+        if (columns.size > 1) return cutColumns(columns)
+        val bubbleColumns = bubbleGutters(masks, w, r, horizontalLines = false, minGap = minGap)
+        if (bubbleColumns.size > 1) return cutColumns(bubbleColumns)
 
         out += r
+    }
+
+    /**
+     * [outside], plus walled-in background no more than [maxThin] pixels thick in some direction: a stretch of
+     * gutter trapped between two bubbles, or a bubble and a caption. Panel interiors are far thicker.
+     */
+    private fun openMask(ink: BooleanArray, outside: BooleanArray, w: Int, h: Int, maxThin: Int): BooleanArray {
+        val open = outside.copyOf()
+        val seen = BooleanArray(w * h)
+        val stack = IntArray(w * h)
+        val component = IntArray(w * h)
+        for (startPixel in 0 until w * h) {
+            if (ink[startPixel] || outside[startPixel] || seen[startPixel]) continue
+            // Flood-fill one walled-in patch of background and measure it.
+            var top = 0
+            var size = 0
+            var x0 = w; var y0 = h; var x1 = -1; var y1 = -1
+            stack[top++] = startPixel
+            seen[startPixel] = true
+            while (top > 0) {
+                val p = stack[--top]
+                component[size++] = p
+                val x = p % w
+                val y = p / w
+                if (x < x0) x0 = x; if (x > x1) x1 = x
+                if (y < y0) y0 = y; if (y > y1) y1 = y
+                fun visit(q: Int) {
+                    if (!ink[q] && !outside[q] && !seen[q]) {
+                        seen[q] = true
+                        stack[top++] = q
+                    }
+                }
+                if (x > 0) visit(p - 1)
+                if (x < w - 1) visit(p + 1)
+                if (y > 0) visit(p - w)
+                if (y < h - 1) visit(p + w)
+            }
+            if (y1 - y0 + 1 <= maxThin || x1 - x0 + 1 <= maxThin) {
+                for (i in 0 until size) open[component[i]] = true
+            }
+        }
+        return open
+    }
+
+    /**
+     * Background connected to the edge of the page: the margins and the gutters. Background enclosed by a
+     * panel border (a white sky, the inside of a speech bubble) isn't reached, so it doesn't count.
+     */
+    private fun outsideMask(ink: BooleanArray, w: Int, h: Int): BooleanArray {
+        val outside = BooleanArray(w * h)
+        val stack = IntArray(w * h)
+        var top = 0
+        fun visit(i: Int) {
+            if (!ink[i] && !outside[i]) {
+                outside[i] = true
+                stack[top++] = i
+            }
+        }
+        for (x in 0 until w) { visit(x); visit((h - 1) * w + x) }
+        for (y in 0 until h) { visit(y * w); visit(y * w + w - 1) }
+        while (top > 0) {
+            val p = stack[--top]
+            val x = p % w
+            if (x > 0) visit(p - 1)
+            if (x < w - 1) visit(p + 1)
+            if (p >= w) visit(p - w)
+            if (p < (h - 1) * w) visit(p + w)
+        }
+        return outside
+    }
+
+    /**
+     * Like [segments], but finds gutters that speech bubbles or caption boxes lie across, which a clean-gutter
+     * search can't see. A band of lines counts as such a gutter when:
+     *  - each line is mostly page background (at most [Config.maxBubbleBlock] blocked) and clear at both ends;
+     *  - the lines either side of it are panel borders (mostly ink);
+     *  - nothing crossing it has a long straight edge (that would be another panel, not a bubble);
+     *  - it leaves a decent-sized region on each side.
+     * Returns the content between such gutters, or the whole region as one span when there are none.
+     */
+    private fun bubbleGutters(
+        masks: Masks,
+        w: Int,
+        r: Region,
+        horizontalLines: Boolean,
+        minGap: Int,
+    ): List<Span> {
+        val ink = masks.ink
+        val outside = masks.outside
+        val open = masks.open
+        val lineCount = if (horizontalLines) r.height else r.width
+        val lineLength = if (horizontalLines) r.width else r.height
+        val offset = if (horizontalLines) r.y0 else r.x0
+        val whole = listOf(Span(offset, offset + lineCount))
+        if (lineCount < 3 || lineLength < 3) return whole
+
+        fun at(line: Int, pos: Int) = if (horizontalLines) (r.y0 + line) * w + r.x0 + pos else (r.y0 + pos) * w + r.x0 + line
+        fun inkAt(line: Int, pos: Int) = line in 0 until lineCount && pos in 0 until lineLength && ink[at(line, pos)]
+
+        val maxBlocked = (config.maxBubbleBlock * lineLength).toInt()
+        val endClear = maxOf(2, lineLength / 100)
+        // Blocked = neither page background nor trapped gutter. The ends must reach the page edge itself, which
+        // keeps out lines through a panel's white sky (they end at the panel's border).
+        val candidate = BooleanArray(lineCount) { line ->
+            var blocked = 0
+            for (pos in 0 until lineLength) if (!open[at(line, pos)]) blocked++
+            blocked <= maxBlocked && (0 until endClear).all { outside[at(line, it)] && outside[at(line, lineLength - 1 - it)] }
+        }
+        /** A panel border line: solid all along, counting where a bubble covers it (not open background). */
+        fun isBorder(line: Int): Boolean {
+            var solid = 0
+            for (pos in 0 until lineLength) if (!open[at(line, pos)]) solid++
+            return solid >= config.borderSolidFraction * lineLength
+        }
+        fun outsideAt(line: Int, pos: Int) = line in 0 until lineCount && pos in 0 until lineLength && outside[at(line, pos)]
+        /**
+         * How far the edge at ([line], [pos]) runs across the gutter as a border: a line of ink with page
+         * background right beside it on its outer side ([step] is -1 or +1). A panel's border has the gutter
+         * beside it all along; a bubble's or caption's edge only while it's in the gutter, and art behind a
+         * bubble doesn't count, however much ink it has.
+         */
+        fun borderRun(line: Int, pos: Int, step: Int): Int {
+            fun isBorderAt(l: Int) = (pos - 1..pos + 1).any { inkAt(l, it) } && (1..3).any { outsideAt(l, pos + step * it) }
+            var first = line
+            while (isBorderAt(first - 1)) first--
+            var last = line
+            while (isBorderAt(last + 1)) last++
+            return last - first + 1
+        }
+        /** True when something crossing the band has a long straight border: a panel, not a bubble. */
+        fun crossedByPanel(start: Int, end: Int): Boolean {
+            val mid = (start + end) / 2
+            val maxEdge = config.maxBubbleEdgeFraction * lineCount
+            var pos = 0
+            while (pos < lineLength) {
+                if (outside[at(mid, pos)]) { pos++; continue }
+                val runStart = pos
+                while (pos < lineLength && !outside[at(mid, pos)]) pos++
+                if (inkAt(mid, runStart) && borderRun(mid, runStart, step = -1) > maxEdge) return true
+                if (inkAt(mid, pos - 1) && borderRun(mid, pos - 1, step = 1) > maxEdge) return true
+            }
+            return false
+        }
+
+        val minSide = maxOf(minGap, (config.minBubbleSideFraction * lineCount).toInt())
+        val spans = mutableListOf<Span>()
+        var contentStart = 0
+        var line = 0
+        while (line < lineCount) {
+            if (!candidate[line]) { line++; continue }
+            val start = line
+            while (line < lineCount && candidate[line]) line++
+            val end = line
+            val good = end - start >= minGap && start > 0 && end < lineCount &&
+                start - contentStart >= minSide && lineCount - end >= minSide &&
+                isBorder(start - 1) && isBorder(end) && !crossedByPanel(start, end)
+            if (good) {
+                spans += Span(offset + contentStart, offset + start)
+                contentStart = end
+            }
+        }
+        if (spans.isEmpty()) return whole
+        spans += Span(offset + contentStart, offset + lineCount)
+        return spans
     }
 
     /**

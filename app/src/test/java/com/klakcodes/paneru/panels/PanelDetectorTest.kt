@@ -153,6 +153,104 @@ class PanelDetectorTest {
         assertEquals("panel count: ${layout.panels}", 2, layout.panels.size)
     }
 
+    // --- Speech bubbles and captions across gutters (milestone 4) ---
+
+    @Test
+    fun `bubble across a row gutter still separates the rows`() {
+        val page = TestPage(800, 1200)
+        page.panel(40, 40, 760, 580)
+        page.panel(40, 600, 760, 1160)
+        page.bubble(400, 590, 140, 70) // sits across the 20px gutter, reaching 70px into each panel
+
+        val layout = detector.detect(page.image(), ReadingDirection.LeftToRight)
+
+        assertPanels(page, layout, listOf(0, 1))
+    }
+
+    @Test
+    fun `bubble across a column gutter still separates the columns`() {
+        val page = TestPage(800, 1200)
+        page.panel(40, 40, 390, 1160)
+        page.panel(410, 40, 760, 1160)
+        page.bubble(400, 300, 90, 60)
+
+        val layout = detector.detect(page.image(), ReadingDirection.LeftToRight)
+
+        assertPanels(page, layout, listOf(0, 1))
+    }
+
+    @Test
+    fun `bubble across a row gutter in a grid keeps rows-first reading order`() {
+        // Only the left half of the row gutter is crossed, so the column gutter is clean. Cutting columns first
+        // would read top-left, bottom-left, top-right: wrong.
+        val page = TestPage(800, 1200)
+        page.panel(40, 40, 390, 580)
+        page.panel(410, 40, 760, 580)
+        page.panel(40, 600, 390, 1160)
+        page.panel(410, 600, 760, 1160)
+        page.bubble(200, 590, 100, 60)
+
+        assertPanels(page, detector.detect(page.image(), ReadingDirection.LeftToRight), listOf(0, 1, 2, 3))
+        assertPanels(page, detector.detect(page.image(), ReadingDirection.RightToLeft), listOf(1, 0, 3, 2))
+    }
+
+    @Test
+    fun `two bubbles and a caption across the same gutter`() {
+        val page = TestPage(800, 1200)
+        page.panel(40, 40, 760, 580)
+        page.panel(40, 600, 760, 1160)
+        page.bubble(180, 590, 80, 50)
+        page.bubble(600, 590, 70, 45)
+        page.caption(340, 560, 460, 625)
+
+        val layout = detector.detect(page.image(), ReadingDirection.LeftToRight)
+
+        assertPanels(page, layout, listOf(0, 1))
+    }
+
+    @Test
+    fun `a tall panel between two stacks is not cut through`() {
+        // The gutters left and right of the tall middle panel line up. A row cut there would slice the tall
+        // panel in two; its straight borders show it's a panel, not a bubble.
+        val page = TestPage(900, 1200)
+        page.panel(40, 40, 290, 590)     // left top
+        page.panel(40, 610, 290, 1160)   // left bottom
+        page.panel(310, 40, 590, 1160)   // tall middle
+        page.panel(610, 40, 860, 590)    // right top
+        page.panel(610, 610, 860, 1160)  // right bottom
+
+        val layout = detector.detect(page.image(), ReadingDirection.LeftToRight)
+
+        assertEquals("panel count: ${layout.panels}", 5, layout.panels.size)
+        val tall = page.drawn[2]
+        assertTrue("tall panel kept whole", layout.panels.any { abs(it.top - tall.top) < 0.015f && abs(it.bottom - tall.bottom) < 0.015f && abs(it.left - tall.left) < 0.015f })
+    }
+
+    @Test
+    fun `a white sky above a horizon line inside a panel is not a gutter`() {
+        val page = TestPage(800, 1200)
+        page.panel(40, 40, 760, 580)
+        // Second panel: the top 40% is empty sky, then a horizon line across the whole panel, then scenery.
+        page.fill(40, 600, 760, 603, page.inkColour); page.fill(40, 1157, 760, 1160, page.inkColour)
+        page.fill(40, 600, 43, 1160, page.inkColour); page.fill(757, 600, 760, 1160, page.inkColour)
+        page.fill(43, 820, 757, 826, page.inkColour)
+        page.fill(100, 840, 700, 1140, 60)
+        page.drawn += PanelRect(40f / 800, 600f / 1200, 760f / 800, 1160f / 1200)
+
+        assertPanels(page, detector.detect(page.image(), ReadingDirection.LeftToRight), listOf(0, 1))
+    }
+
+    @Test
+    fun `a bubble inside one panel changes nothing`() {
+        val page = TestPage(800, 1200)
+        page.panel(40, 40, 390, 580)
+        page.panel(410, 40, 760, 580)
+        page.panel(40, 600, 760, 1160)
+        page.bubble(220, 300, 120, 80)
+
+        assertPanels(page, detector.detect(page.image(), ReadingDirection.LeftToRight), listOf(0, 1, 2))
+    }
+
     /** Checks that [layout] found exactly the drawn panels, in the given order (indices into [TestPage.drawn]). */
     private fun assertPanels(page: TestPage, layout: PageLayout, expectedOrder: List<Int>) {
         assertEquals("panel count: ${layout.panels}", expectedOrder.size, layout.panels.size)
@@ -214,6 +312,32 @@ class TestPage(val width: Int, val height: Int, val paper: Int = 255, val inkCol
         scribble(x0 + 20, mid + 60, x1 - 20, y1 - 20)
         drawn += rect(x0, y0, x1, mid)
         drawn += rect(x0, mid, x1, y1)
+    }
+
+    /**
+     * A speech bubble: an ellipse filled with paper and outlined in ink, with a few lines of "text", drawn on
+     * top of whatever is there. Laid across a gutter, it joins the panels on either side.
+     */
+    fun bubble(cx: Int, cy: Int, rx: Int, ry: Int) {
+        for (y in cy - ry - 3..cy + ry + 3) for (x in cx - rx - 3..cx + rx + 3) {
+            if (x !in 0 until width || y !in 0 until height) continue
+            val dx = (x - cx).toDouble()
+            val dy = (y - cy).toDouble()
+            val inner = (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry)
+            val outer = (dx * dx) / ((rx + 3) * (rx + 3)) + (dy * dy) / ((ry + 3) * (ry + 3))
+            when {
+                inner <= 1.0 -> pixels[y * width + x] = paper
+                outer <= 1.0 -> pixels[y * width + x] = inkColour
+            }
+        }
+        for (line in -1..1) fill(cx - rx / 2, cy + line * ry / 3 - 2, cx + rx / 2, cy + line * ry / 3 + 2, inkColour)
+    }
+
+    /** A rectangular caption box with a border and a line of "text", drawn on top of whatever is there. */
+    fun caption(x0: Int, y0: Int, x1: Int, y1: Int) {
+        fill(x0, y0, x1, y1, inkColour)
+        fill(x0 + 3, y0 + 3, x1 - 3, y1 - 3, paper)
+        fill(x0 + 10, (y0 + y1) / 2 - 2, x1 - 10, (y0 + y1) / 2 + 2, inkColour)
     }
 
     /** Borderless art filling the whole rectangle. */

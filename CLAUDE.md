@@ -37,6 +37,16 @@ feature list, controls and roadmap.
   the page, in reading order). Algorithm: recursive XY-cut on gutters, then a connected-blob pass for
   slanted or irregular panels. The tuning values live in `PanelDetector.Config`. `PageLayout.isEdited`
   marks layouts that came from hand edits.
+- Bubble-crossed gutters (`bubbleGutters`), tried only when no clean gutter exists; order per region is
+  clean rows → bubble rows → clean columns → bubble columns (bubble rows before clean columns keeps
+  rows-first reading order). Two page masks are built once per page: `outside` (background flood-filled
+  from the page edge) and `open` (`outside` plus walled-in background at most `maxGutterFraction` thick,
+  i.e. gutter trapped between bubbles). A band qualifies if each line is ≤ `maxBubbleBlock` non-open with
+  `outside` at both ends (this is what keeps out a panel's white sky), the lines either side are
+  ≥ `borderSolidFraction` non-open (panel borders, counting bubble-covered stretches), both sides are
+  ≥ `minBubbleSideFraction`, and no blocked run's edge is a border with `outside` alongside it for more than
+  `maxBubbleEdgeFraction` (that's another panel). Measure before tuning: on the user's real library it
+  fixed the target case and changed nothing else for the worse (137 pages).
 - `panels/ReadingOrder.kt`: the one reading-order implementation (rows first, then left-to-right or
   right-to-left within a row), shared by the detector's blob pass and the editor's "Auto order".
 - `panels/PanelEdits.kt` and `panels/PanelEditSession.kt`: pure Kotlin, no Android imports. `PanelEdits` has
@@ -167,3 +177,7 @@ See the README's Known limitations and Roadmap. Milestone 3 (library and formats
 EPUB) is done; only RAR 5 is left. An archive format means a `PageArchive` implementation, a branch in `PageArchives.Format`, and
 the extension in `ComicPages.isComicFile`. RAR 5 has no pure-Java reader; it would need a native library
 (e.g. libarchive), which the README advertises not having, so ask first.
+
+Milestone 4 so far: bubble-crossed gutters (bordered panels). Still open: borderless panels with bubbles
+across, art bleeding across gutters, overlapping panels, and the optional ML model (a native runtime and a
+trained model with a suitable licence; ask before adding either).

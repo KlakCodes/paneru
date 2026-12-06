@@ -99,7 +99,17 @@ for Android 13+ themed icons.
 2. Find full-width horizontal strips with no ink, and cut the page into rows. Repeat inside each row.
 3. If a region has no horizontal gutter, look for vertical ones and cut it into columns: left to right, or
    right to left for manga.
-4. A region with no gutters left goes through a **blob pass**. Slanted or irregular panels have no straight
+4. **Speech bubbles across gutters.** A bubble or caption box lying across a gutter puts ink on every line
+   of it, so the gutter isn't clean. When no clean gutter is found, Paneru looks again for gutters that are
+   partly blocked, as long as they:
+   - are page background that reaches the page edge at both ends, so a white sky inside a panel never
+     counts. Bits of gutter walled in between two bubbles still count;
+   - run between panel borders;
+   - aren't crossed by anything with a long straight border running alongside the gutter, which would be
+     another panel rather than a bubble.
+
+   Bubble-crossed rows are tried before clean columns, so a grid still reads row by row.
+5. A region with no gutters left goes through a **blob pass**. Slanted or irregular panels have no straight
    gutter, but each one is its own connected shape. If the region splits cleanly into a few big shapes that
    fill most of it, each shape becomes a panel.
 
@@ -128,8 +138,11 @@ pages.
 - **Solid CBRs and CB7s** (CB7s nearly always are) have to be unpacked in order, so jumping far ahead in
   one takes a moment the first time.
   Unpacked pages are kept in the app's cache while the comic is open, then deleted.
-- **A speech bubble or piece of art that crosses a gutter** joins the panels on either side of it into one.
-  This is the most common failure on real comics. Fix it with **Edit panels → Split**.
+- **Speech bubbles across gutters** are handled between bordered panels. Between **borderless** panels, or
+  when a piece of art (not a bubble) bleeds across the gutter, the panels on either side are still joined
+  into one. Fix those with **Edit panels → Split**.
+- **Overlapping panels** (one panel's corner drawn over another, with no gutter between them) are found as
+  one panel.
 - **Borderless art on a white background** can be over- or under-split.
 - **Opening a comic copies it** into the app's storage first (one comic at a time; the reader needs a real
   file), so a large comic takes a moment to open. Reopening the comic you were last reading skips the copy.
@@ -187,6 +200,7 @@ samples/test-pages.epub      The same five pages as a fixed-layout EPUB (written
   folders.~~ Done. ~~CBR (junrar).~~ Done, RAR 4 only. ~~CB7.~~ Done. ~~PDF (PdfRenderer).~~ Done.
   ~~EPUB comics.~~ Done. Still to do: RAR 5 (which needs a native library such as libarchive, or a
   different Java decoder).
-- **Milestone 4: smarter detection.** Handle speech bubbles that cross gutters. Optionally add an on-device
-  ML panel model (TensorFlow Lite or ONNX) for hard pages, with XY-cut as the fallback.
+- **Milestone 4: smarter detection.** ~~Handle speech bubbles that cross gutters.~~ Done (bordered panels).
+  Optionally add an on-device ML panel model (TensorFlow Lite or ONNX) for hard pages, with XY-cut as the
+  fallback.
 - **Later:** double-page spreads, reading-progress sync, and smoother page-turn animations between panels.
