@@ -11,7 +11,7 @@ import java.security.MessageDigest
 
 /**
  * Copies a comic the user picked (a content:// Uri) into the app's own storage.
- * ZipFile needs random access to a real file, which a content Uri can't give, and keeping the copy
+ * Archive readers need random access to a real file, which a content Uri can't give, and keeping the copy
  * in filesDir (not the cache, which Android may clear) lets the app reopen it after a restart.
  * Only the most recent comic is kept for now.
  */
@@ -20,7 +20,7 @@ object ComicImporter {
     /** [id] is a hash of the file's contents, so the same comic gets the same id wherever it comes from. */
     data class Imported(val id: String, val file: File, val title: String)
 
-    /** Where the current comic is kept. */
+    /** Where the current comic is kept. Called .cbz for history: it may be a CBR, which is told from its contents. */
     fun currentFile(context: Context) = File(File(context.filesDir, "library"), "current.cbz")
 
     suspend fun import(context: Context, uri: Uri): Imported = withContext(Dispatchers.IO) {
@@ -35,7 +35,7 @@ object ComicImporter {
             DigestInputStream(input, digest).use { src -> incoming.outputStream().use { src.copyTo(it) } }
 
             // Check it's a readable comic before it replaces the one kept for "Continue reading".
-            ComicArchive.open(incoming, name).close()
+            ComicArchive.open(incoming, name, File(context.cacheDir, "pages-check")).close()
             if (!incoming.renameTo(target)) {
                 incoming.copyTo(target, overwrite = true)
             }

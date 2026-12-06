@@ -151,7 +151,9 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 // Close first: importing a new comic replaces the file the open one reads from.
                 closeArchive()
                 val book = source()
-                val opened = withContext(Dispatchers.IO) { ComicArchive.open(book.file, book.title) }
+                // Solid CBRs unpack pages into the cache as they're read; closing the comic clears it.
+                val workDir = java.io.File(getApplication<Application>().cacheDir, "pages")
+                val opened = withContext(Dispatchers.IO) { ComicArchive.open(book.file, book.title, workDir) }
                 archive = opened
                 val saved = books.open(book.id, opened.title, opened.pageCount)
                 savedLayouts = saved.layouts

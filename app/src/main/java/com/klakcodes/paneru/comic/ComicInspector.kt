@@ -3,15 +3,14 @@ package com.klakcodes.paneru.comic
 import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
-import java.util.zip.ZipFile
 
 /**
- * Reads a CBZ once to learn what the library needs: its id, how many pages it has, and the first page's
- * image (for the cover). Pure Kotlin (java.util.zip), so it runs in plain JVM unit tests.
+ * Reads a comic once to learn what the library needs: its id, how many pages it has, and the first page's
+ * image (for the cover). Pure Kotlin, so it runs in plain JVM unit tests.
  *
- * It reads the archive with [ZipFile], through the zip's own index, exactly as the reader does. Streaming
- * with ZipInputStream is not used: many CBZs store pages uncompressed with the sizes after the data, which
- * a stream can't follow, and on Android it fails silently (an empty first page and nothing after it).
+ * It opens the comic with [PageArchives], exactly as the reader does (for zips, through the zip's own index).
+ * Streaming with ZipInputStream is not used: many CBZs store pages uncompressed with the sizes after the
+ * data, which a stream can't follow, and on Android it fails silently (an empty first page and nothing after).
  */
 object ComicInspector {
 
@@ -40,16 +39,12 @@ object ComicInspector {
     }
 
     private fun readPages(file: File, id: String): Inspection {
-        val zip = try {
-            ZipFile(file)
-        } catch (e: Exception) {
-            return Inspection(id, 0, null, null) // not a zip at all (a RAR named .cbz, say)
+        val pages = try {
+            PageArchives.open(file, File(file.path + ".pages"))
+        } catch (e: ComicFormatException) {
+            return Inspection(id, 0, null, null) // not a comic this app can read (yet)
         }
-        return zip.use {
-            val pages = zip.entries().asSequence().filter { !it.isDirectory && ComicPages.isPageImage(it.name) }.toList()
-            val first = pages.minWithOrNull(compareBy(NaturalOrder) { it.name })
-            Inspection(id, pages.size, first?.name, first?.let { e -> zip.getInputStream(e).use { s -> s.readBytes() } })
-        }
+        return pages.use { Inspection(id, it.pageNames.size, it.pageNames.first(), it.readPage(0)) }
     }
 
     private inline fun copyHashing(input: InputStream, digest: MessageDigest, sink: (ByteArray, Int) -> Unit) {

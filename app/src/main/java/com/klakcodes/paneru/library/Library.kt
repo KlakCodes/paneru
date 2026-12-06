@@ -35,7 +35,7 @@ import java.io.FileNotFoundException
 
 /**
  * The comic library: folders the reader linked (read in place, never copied or changed) and comics added
- * one at a time. Scans find new and changed CBZ files, read each once for its id, page count and cover, and
+ * one at a time. Scans find new and changed CBZ and CBR files, read each once for its id, page count and cover, and
  * forget files that are gone. Reading data lives in [BookStore] and is never deleted here.
  *
  * Scans run in the app's own scope, so leaving the home screen doesn't stop them.
@@ -95,7 +95,7 @@ class Library(
             val found = queryFound(uri) ?: throw FileNotFoundException()
             scanLock.withLock {
                 val bookId = readAndRecord(Uri.parse(found.uri), found.name)
-                    ?: throw ComicFormatException("That file isn't a CBZ comic Paneru can read.")
+                    ?: throw ComicFormatException("That file isn't a CBZ or CBR comic Paneru can read.")
                 // Adding a comic on purpose brings it back if it was removed before.
                 dao.upsertFile(LibraryScan.row(found, folderUri = null, bookId = bookId, previous = null))
             }
@@ -239,7 +239,7 @@ class Library(
 
     // --- Storage Access Framework helpers ---
 
-    /** Every CBZ under a linked folder, including subfolders (but not hidden ones). */
+    /** Every CBZ and CBR under a linked folder, including subfolders (but not hidden ones). */
     private fun listComics(tree: Uri): List<LibraryScan.Found> {
         val found = mutableListOf<LibraryScan.Found>()
         val pending = ArrayDeque<Pair<String, Int>>()
