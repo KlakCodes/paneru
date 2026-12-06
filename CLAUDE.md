@@ -252,17 +252,18 @@ Releases are GitHub pre-releases with an APK attached, like BearInMind.
 
 Since 0.2.0-alpha, releases are signed with Paneru's own **release key**:
 
-- Keystore: `C:SERSHARRISONCLARKKEYSTORESPANERU-RELEASE.JKS` (PKCS12, RSA 4096, ALIAS `PANERU`), OUTSIDE
-  THE REPO. CERTIFICATE SHA-256: (FILLED IN AT THE FIRST SIGNED RELEASE).
-- `APP/BUILD.GRADLE.KTS` READS `PANERU_STORE_FILE`, `PANERU_STORE_PASSWORD`, `PANERU_KEY_ALIAS` AND
-  `PANERU_KEY_PASSWORD` ONLY FROM THE **USER-LEVEL** `~/.GRADLE/GRADLE.PROPERTIES`. IF ANY IS MISSING (OR
-  THEY'RE PUT IN THE PROJECT'S GRADLE.PROPERTIES), `ASSEMBLERELEASE` FAILS WITH A MESSAGE; DEBUG BUILDS DON'T
-  NEED THEM. NEVER COMMIT A KEYSTORE OR A PASSWORD: `.GITIGNORE` COVERS `*.JKS`, `*.KEYSTORE`, `*.P12`.
-- **THE KEY MUST BE BACKED UP**: THE KEYSTORE FILE AND BOTH PASSWORDS, SOMEWHERE OTHER THAN THIS PC (E.G. A
-  PASSWORD MANAGER PLUS AN OFFLINE COPY). IF IT'S LOST, NO UPDATE CAN EVER INSTALL OVER THE RELEASED APP:
-  EVERY USER WOULD HAVE TO UNINSTALL, LOSING THEIR DATA UNLESS THEY MADE A BACKUP.
-- **THE DEBUG KEY MUST NEVER SIGN A RELEASE AGAIN.** DEBUG BUILDS KEEP THE DEBUG KEY, SO A DEBUG BUILD AND A
-  RELEASE CAN'T BE INSTALLED OVER EACH OTHER: UNINSTALL (AFTER A BACKUP) TO SWITCH BETWEEN THEM ON A PHONE.
+- Keystore: `C:\Users\HarrisonClark\keystores\paneru-release.jks` (PKCS12, RSA 4096, alias `paneru`, CN=Paneru),
+  outside the repo. Certificate SHA-256:
+  `74:6F:6B:BA:F5:55:1D:51:1A:66:4F:CE:CC:95:5F:4F:CC:EF:EE:DE:41:A4:A7:7B:9B:42:05:36:8F:85:9C:D6`.
+- `app/build.gradle.kts` reads `PANERU_STORE_FILE`, `PANERU_STORE_PASSWORD`, `PANERU_KEY_ALIAS` and
+  `PANERU_KEY_PASSWORD` only from the **user-level** `~/.gradle/gradle.properties`. If any is missing (or
+  they're put in the project's gradle.properties), `assembleRelease` fails with a message; debug builds don't
+  need them. Never commit a keystore or a password: `.gitignore` covers `*.jks`, `*.keystore`, `*.p12`.
+- **The key must be backed up**: the keystore file and its password, somewhere other than this PC (e.g. a
+  password manager plus an offline copy). If it's lost, no update can ever install over the released app:
+  every user would have to uninstall, losing their data unless they made a backup.
+- **The debug key must never sign a release again.** Debug builds keep the debug key, so a debug build and a
+  release can't be installed over each other: uninstall (after a backup) to switch between them on a phone.
 
 ## Conventions
 

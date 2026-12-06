@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.2.0-alpha — 6 December 2026
+
+Comics open faster, and you can now back up your reading data.
+
+### Important: uninstall 0.1.0 first
+
+This version is signed with Paneru's new, permanent key, so Android **won't install it over
+0.1.0-alpha**. You need to uninstall 0.1.0 first, and uninstalling removes its reading data: your
+places, reading directions and panel fixes. 0.1.0 can't make backups, so that data can't be carried
+over. Your comics themselves are never touched.
+
+1. **Back up** if you can: only builds with the **⋮ → Back up reading data** menu (0.2.0 or later) can.
+   Copy the backup file off the phone.
+2. **Uninstall** Paneru 0.1.0.
+3. **Install** 0.2.0 (see Installing below).
+4. **Restore** if you made a backup: **⋮ → Restore from backup** in the library, then pick the file.
+5. **Link your folders again:** after a restore, Paneru lists your backup's folders; tap **Link** next to
+   each. Without a backup, use **Link a folder** as before.
+
+From now on, updates install over this version with no uninstalling.
+
+### New
+
+- **Comics open much faster.** Comics in your library are now read straight from where they are, a page
+  at a time, instead of being copied into the app first. A huge comic starts about as quickly as a small
+  one. A few storage apps can only hand over a whole file at once; comics from those are still copied
+  while they're open.
+- **Back up and restore.** In the library's **⋮** menu, **Back up reading data** saves a small file with
+  your place in every comic, each comic's reading direction, your panel fixes, the comics you removed
+  from the library, and your view settings. Keep it somewhere other than your phone, such as a cloud
+  drive or your computer. **Restore from backup** adds a backup to what's already on the phone: where
+  both have a place in the same comic, the one you read more recently wins, and comics you haven't added
+  yet pick up their data when they turn up.
+
+### Known limitations
+
+- Backups are only made when you ask for one, and nothing is synced between devices.
+- RAR 5 CBRs can't be opened yet (re-saving them as CBZ works), nor can password-protected comics.
+- Panels split by art running across the gutter, panels without borders that have speech bubbles across
+  the gaps, and overlapping panels may be joined into one. Fix them with **Edit panels**.
+
+### Installing
+
+1. On your phone, download `Paneru-0.2.0-alpha.apk` from this release.
+2. Open it. If Android asks, allow your browser or file manager to **install unknown apps**, then go back
+   and tap **Install**.
+
 ## 0.1.0-alpha — 6 December 2026
 
 The first release of **Paneru** (パネル, "panel"): a comic and manga reader for Android that finds the
