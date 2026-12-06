@@ -207,20 +207,10 @@ class PanelDetector(private val config: Config = Config()) {
             val b = outer[j]
             if (a.overlap(b) > config.maxBlobOverlap * minOf(a.area, b.area)) return listOf(r)
         }
-        return readingOrder(outer, direction)
-    }
-
-    /** Groups boxes into rows (a box joins a row if its centre is level with the row's first box), then orders each row. */
-    private fun readingOrder(boxes: List<Region>, direction: ReadingDirection): List<Region> {
-        val remaining = boxes.sortedBy { it.y0 }.toMutableList()
-        val ordered = mutableListOf<Region>()
-        while (remaining.isNotEmpty()) {
-            val first = remaining.first()
-            val row = remaining.filter { (it.y0 + it.y1) / 2 in first.y0 until first.y1 }.ifEmpty { listOf(first) }
-            remaining.removeAll(row)
-            ordered += if (direction == ReadingDirection.RightToLeft) row.sortedByDescending { it.x1 } else row.sortedBy { it.x0 }
+        // Pixel coordinates are fine here: the reading-order rules don't depend on scale.
+        return ReadingOrder.sortBy(outer, direction) {
+            PanelRect(it.x0.toFloat(), it.y0.toFloat(), it.x1.toFloat(), it.y1.toFloat())
         }
-        return ordered
     }
 
     /** The most common brightness around the page edge, which is almost always the gutter colour. */
