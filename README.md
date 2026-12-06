@@ -12,7 +12,8 @@ detection is plain Kotlin.
 
 - **CBZ, CBR, CB7, PDF and EPUB comics.** CBR support covers RAR 1.5 to 4.x archives, solid ones included; CB7 covers
   7-Zip archives with the usual compression (LZMA, LZMA2, Deflate, BZip2). PDF pages are drawn with Android's
-  own PDF renderer at screen resolution, so they stay sharp when a panel is zoomed. EPUB comics (the
+  own PDF renderer at screen resolution, and drawn again for the part on screen when you zoom in, so they
+  stay sharp. EPUB comics (the
   fixed-layout kind, one picture per page) are read in the book's own page order. A file is read
   by what it really is, so a CBR that is secretly a zip (or any other mix-up) still opens.
 - **A library of your comics.** Link one or more folders and Paneru finds the comics in them (and in
@@ -24,6 +25,9 @@ detection is plain Kotlin.
 - **Panel-by-panel reading.** The view pans and zooms to each panel in turn, and dims the rest of the page.
   The last panel on a page leads to the first panel on the next.
 - **Manga mode** (right to left): reverses panel order and swaps tap and swipe directions.
+- **Pinch to zoom** for a closer look at small lettering or detail, or (in panel-by-panel mode) to see
+  more of the page around a panel. Up to 5x, drag to look around, double-tap to zoom in or back out.
+  Moving to another panel or page glides back to the normal view.
 - **Whole-page mode**, and a **"Show detected panels"** overlay that draws numbered boxes, so you can see
   what the detector found.
 - Splash pages, and pages where nothing useful is found, are shown whole.
@@ -52,7 +56,12 @@ detection is plain Kotlin.
 | Tap right third / swipe left | Next | Previous |
 | Tap left third / swipe right | Previous | Next |
 | Tap the middle | Show or hide the controls | Same |
-| Back | Close the comic | Same |
+| Zoom | Pinch, or double-tap the middle. While zoomed, drag with one finger to look around; double-tap again to go back | Same |
+| Back | Close the comic (when zoomed, back to the normal view first) | Same |
+
+While zoomed, tapping the left or right third still moves to the previous or next panel, and the view
+glides back to normal. Showing or hiding the controls with a tap in the middle waits a moment, to tell
+it apart from a double tap; taps on the sides don't wait.
 
 ### Editing panels
 
@@ -157,6 +166,11 @@ pages.
 - Detection results aren't saved: pages without hand edits are detected again each time they're opened
   (it's fast). Positions, directions and hand-edited layouts are kept in a database in the app's storage,
   so they go if the app is uninstalled or its storage is cleared, and they aren't synced or exported yet.
+- **Zoom isn't kept:** it goes back to normal on the next panel or page, and when the screen rotates.
+  Zooming goes as far as 5x, or less on low-resolution pages (no more than 4 screen pixels for each
+  pixel of the page image, but always at least 2x), so they don't go blurry. A page is never sharper than its image: deep zoom
+  on a low-resolution scan still looks soft, and PDF pages that are themselves pictures (most comic
+  PDFs) are only as sharp as those pictures. Drags while zoomed don't glide on after the finger lifts.
 - **Edit panels works on one page at a time** and on whole rectangles only: no slanted or polygon panels,
   no zooming while editing, and only one panel can be moved at a time.
 - Panels are edited for the current reading direction. If you switch a comic between Western and manga
@@ -179,7 +193,8 @@ app/src/main/java/com/klakcodes/paneru/
 │   └── db/                  Room database, entities and DAO
 ├── panels/                  PanelDetector, ReadingOrder, PanelEdits and PanelEditSession (all pure Kotlin),
 │                            and Bitmap → greyscale conversion
-├── reader/                  ReaderViewModel (state, navigation, caching), ReaderScreen (gestures, bars),
+├── reader/                  ReaderViewModel (state, navigation, caching), ReaderScreen (bars), ReaderGestures,
+│                            ReaderZoom and ZoomGeometry (pinch-to-zoom; the maths is pure Kotlin),
 │                            PageView (the animated camera, spotlight and outlines), EditPanelsScreen
 ├── home/                    The library screen (cover grid) and its LibraryViewModel
 └── ui/theme/                Dark Material 3 theme with dynamic colour

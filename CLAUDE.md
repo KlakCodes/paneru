@@ -83,7 +83,10 @@ feature list, controls and roadmap.
   hit the password check early; 7z decoder memory is capped at 128 MB (`MAX_MEMORY_KB`) so a huge
   dictionary gives a message instead of an OutOfMemoryError; PPMd and other unsupported methods say so.
 - `comic/ComicArchive.kt`: a `PageArchive` plus Android image decoding (sampled down to the screen size),
-  or drawing for PDFs. The reader's `workDir` is `cacheDir/pages`.
+  or drawing for PDFs. The reader's `workDir` is `cacheDir/pages`. For zoom: `detailScale` (how much more
+  detail the page has than its decoded copy: 1 if full size, infinite for PDFs) and `renderRegion` (part
+  of a page from the full-size image via `BitmapRegionDecoder`, or drawn by `PdfPageArchive.renderRegion`
+  with a transform `Matrix`).
 - `comic/ComicImporter.kt` copies a `content://` Uri (a library comic or "Open with") to
   `filesDir/library/current.cbz`, the single working copy (archive readers need a real file; the name is
   historical and it may hold any supported format). It checks the file opens before replacing the previous
@@ -148,13 +151,33 @@ feature list, controls and roadmap.
   `ReaderViewModel.openFromLibrary`, which reuses the working copy if it's already that comic.
   "Continue reading" only shows for a last comic that isn't in the library.
 - `reader/PageView.kt`: a Canvas "camera". `focus` (a `PanelRect`) is animated with `animateRectAsState`
-  and fitted to the screen. The spotlight dims everything outside the camera. Optional numbered outlines.
-- `reader/ReaderScreen.kt`: tap zones (outer 30%), horizontal swipes, and fading top and bottom bars. In
-  manga mode the directions are swapped.
+  and fitted to the screen; the reader's `Zoom` goes on top through `ZoomGeometry` (`Zoom.None` draws
+  exactly the camera's view). The spotlight dims everything outside the camera (the panel, even when
+  zoomed out). Optional numbered outlines, and an optional `SharperArea` drawn over the page.
+- `reader/ReaderScreen.kt`: the page, and fading top and bottom bars. In manga mode the directions are
+  swapped. All touch input on the page goes through one handler, `readerGestures` in
+  `reader/ReaderGestures.kt` (`awaitEachGesture`), which makes each gesture exactly one of: pinch (two
+  fingers; a finger left behind keeps panning), pan (one finger past touch slop while zoomed), drag (not
+  zoomed; a swipe if it went more than 64dp sideways), or tap. Edge taps (outer 30%) fire at once; only
+  middle taps wait for the double-tap timeout, since a double tap is only recognised there (so edge
+  taps never wait). Gestures whose down or later events were consumed by a bar, button or the slider
+  are ignored.
   Pages are shown through `AnimatedContent` keyed by (book, page): moving to another page slides the pages
   sideways (from the right in LTR, from the left in RTL), and each page has its own `PageView`, so the
   camera only glides between panels on the same page. While editing, it shows `EditPanelsScreen` instead
   (no tap zones or swipes).
+- Zoom: `reader/ZoomGeometry.kt` is **pure Kotlin** (JVM-tested in `ZoomGeometryTest`): `Zoom(factor, panX,
+  panY)` maps a point p of the camera's view to p * factor + pan; `ZoomGeometry` combines it with the
+  camera fit, zooms around a focal point, limits (max 5x, less past `MAX_SOURCE_MAGNIFICATION` = 4 screen
+  px per source px, never below 2x; min: the whole page), clamps the pan (page covers the screen, or is
+  centred if smaller; the camera's own view is always allowed, fading out when zooming out past it), and
+  snaps to `Zoom.None` within 4% of 1x. `reader/ReaderZoom.kt` is the Compose holder, UI state only
+  (never in the ViewModel or Room): the zoom belongs to one page key (`owner`), other pages draw
+  unzoomed, so a page sliding in starts normal. The current PageView reports its geometry while drawing
+  (where the animated camera lives). `LaunchedEffect(pageKey, focus)` glides the zoom back (380ms, like
+  the camera) on any panel or page change; a second `BackHandler` resets zoom before Back closes. When
+  the zoom rests (`restCount`), ReaderScreen asks `ReaderViewModel.renderSharper` for the visible area,
+  only if the page bitmap is being enlarged and `pageDetail` > 1.
 - `reader/EditPanelsScreen.kt`: "Edit panels". The whole page fitted to the screen, numbered outlines
   (the shared `drawPanelOutline` from PageView), handles on a single selected panel (48dp touch targets),
   and a wrapping toolbar. Only transient gesture state (the drag in progress) lives in the composable.
@@ -166,7 +189,8 @@ feature list, controls and roadmap.
 - No DI framework: shared objects live in `AppContainer` (`PaneruApp.kt`).
 - Never write to the user's linked folders, and never delete their files.
 - Any new detection change gets a synthetic-page test in `PanelDetectorTest` (see the `TestPage` helper).
-  Editing changes get tests in `PanelEditsTest`, `PanelEditSessionTest` and `ReadingOrderTest`. Storage
+  Editing changes get tests in `PanelEditsTest`, `PanelEditSessionTest` and `ReadingOrderTest`;
+  zoom maths changes in `ZoomGeometryTest`. Storage
   logic that can be pure goes in JVM tests (`LayoutRowsTest`, `LegacyImportTest`, ...); anything touching Room
   goes in the instrumented tests (`BookStoreTest`, `LibraryDaoTest`, in-memory databases). Every schema
   change gets a migration and a `MigrationTest` case.
