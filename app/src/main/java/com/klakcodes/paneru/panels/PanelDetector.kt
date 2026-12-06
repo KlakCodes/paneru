@@ -266,9 +266,13 @@ data class PanelRect(val left: Float, val top: Float, val right: Float, val bott
     }
 }
 
-/** The panels found on one page, in reading order. */
-data class PageLayout(val panels: List<PanelRect>, val isFullPage: Boolean) {
+/**
+ * The panels on one page, in reading order.
+ *
+ * @property isEdited true when the panels were fixed by hand in "Edit panels" rather than detected.
+ */
+data class PageLayout(val panels: List<PanelRect>, val isFullPage: Boolean, val isEdited: Boolean = false) {
     companion object {
-        fun fullPage() = PageLayout(listOf(PanelRect.FullPage), isFullPage = true)
+        fun fullPage(isEdited: Boolean = false) = PageLayout(listOf(PanelRect.FullPage), isFullPage = true, isEdited = isEdited)
     }
 }
