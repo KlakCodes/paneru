@@ -4,18 +4,16 @@ import android.content.Context
 import com.klakcodes.paneru.panels.ReadingDirection
 
 /**
- * Remembers where the reader is, using SharedPreferences: the last comic, the page and panel reached in
- * each comic, each comic's reading direction, and the reader's view settings.
+ * App-wide reader settings, in SharedPreferences: the comic kept for "Continue reading", whether a comic
+ * was open, the view settings and the direction new comics start with.
  *
- * Comics are identified by a hash of their contents (see ComicImporter), so a comic opened again from
- * anywhere picks up where it was left, even if the file was renamed or moved.
+ * Everything about a single comic (position, direction, edited panels) lives in Room; see [BookStore].
  */
 class ReadingStore(context: Context) {
 
     private val prefs = context.getSharedPreferences("reading", Context.MODE_PRIVATE)
 
     data class LastBook(val id: String, val title: String)
-    data class Position(val page: Int, val panel: Int)
 
     /** The comic kept in the app for "Continue reading". */
     var lastBook: LastBook?
@@ -46,22 +44,18 @@ class ReadingStore(context: Context) {
         get() = if (prefs.getBoolean(KEY_LAST_RTL, false)) ReadingDirection.RightToLeft else ReadingDirection.LeftToRight
         set(value) = prefs.edit().putBoolean(KEY_LAST_RTL, value == ReadingDirection.RightToLeft).apply()
 
-    /** The direction chosen for this comic, or null if it was never set. */
-    fun direction(bookId: String): ReadingDirection? {
-        val key = "rtl_$bookId"
-        if (!prefs.contains(key)) return null
-        return if (prefs.getBoolean(key, false)) ReadingDirection.RightToLeft else ReadingDirection.LeftToRight
-    }
+    /** True once the per-comic data stored here before Room has been moved into Room. */
+    var importedToRoom: Boolean
+        get() = prefs.getBoolean(KEY_IMPORTED_TO_ROOM, false)
+        set(value) = prefs.edit().putBoolean(KEY_IMPORTED_TO_ROOM, value).apply()
 
-    fun setDirection(bookId: String, direction: ReadingDirection) {
-        val rtl = direction == ReadingDirection.RightToLeft
-        prefs.edit().putBoolean("rtl_$bookId", rtl).putBoolean(KEY_LAST_RTL, rtl).apply()
-    }
+    /** The per-comic keys kept here before Room (`rtl_<id>`, `page_<id>`, `panel_<id>`). */
+    fun legacyBookPrefs(): Map<String, Any?> = prefs.all.filterKeys(LegacyImport::isLegacyKey)
 
-    fun position(bookId: String) = Position(prefs.getInt("page_$bookId", 0), prefs.getInt("panel_$bookId", 0))
-
-    fun setPosition(bookId: String, page: Int, panel: Int) {
-        prefs.edit().putInt("page_$bookId", page).putInt("panel_$bookId", panel).apply()
+    fun removeLegacyBookPrefs() {
+        val editor = prefs.edit()
+        legacyBookPrefs().keys.forEach(editor::remove)
+        editor.apply()
     }
 
     private companion object {
@@ -71,5 +65,6 @@ class ReadingStore(context: Context) {
         const val KEY_WHOLE_PAGES = "whole_pages"
         const val KEY_OUTLINES = "outlines"
         const val KEY_LAST_RTL = "last_rtl"
+        const val KEY_IMPORTED_TO_ROOM = "imported_to_room"
     }
 }

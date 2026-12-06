@@ -3,14 +3,17 @@ package com.klakcodes.paneru.reader
 import android.app.Application
 import android.graphics.Bitmap
 import android.net.Uri
+import android.util.Log
 import android.util.LruCache
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.klakcodes.paneru.comic.ComicArchive
 import com.klakcodes.paneru.comic.ComicImporter
-import com.klakcodes.paneru.library.LayoutStore
+import com.klakcodes.paneru.library.BookStore
+import com.klakcodes.paneru.library.LegacyStorage
 import com.klakcodes.paneru.library.ReadingStore
 import com.klakcodes.paneru.library.SavedLayout
+import com.klakcodes.paneru.library.db.PaneruDatabase
 import com.klakcodes.paneru.panels.PageLayout
 import com.klakcodes.paneru.panels.PanelDetector
 import com.klakcodes.paneru.panels.PanelEditSession
@@ -27,7 +30,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
 enum class ViewMode { Panels, Page }
 
@@ -61,10 +63,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
     private val detector = PanelDetector()
     private val store = ReadingStore(app)
-    private val layoutStore = LayoutStore(File(app.filesDir, "layouts"))
-
-    /** Saves run one at a time, in order, so an older save can never overwrite a newer one. */
-    private val saveDispatcher = Dispatchers.IO.limitedParallelism(1)
+    private val books = BookStore(PaneruDatabase.getInstance(app).libraryDao(), LegacyStorage(app, store))
     private var archive: ComicArchive? = null
     private var loadJob: Job? = null
 
@@ -94,13 +93,15 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     val state: StateFlow<ReaderState> = _state.asStateFlow()
 
     init {
+        // Move any data from before Room into it now, rather than when the first comic opens.
+        viewModelScope.launch { saveQuietly { books.prepare() } }
         // Save the position whenever it changes. Only once a page has loaded, so the empty
         // state while a comic opens never overwrites the saved position.
         viewModelScope.launch {
             state
                 .map { if (it.isOpen && it.page != null) Triple(it.bookId, it.pageIndex, it.panelIndex) else null }
                 .distinctUntilChanged()
-                .collect { pos -> if (pos != null) store.setPosition(pos.first, pos.second, pos.third) }
+                .collect { pos -> if (pos != null) saveQuietly { books.setPosition(pos.first, pos.second, pos.third) } }
         }
         // The app was closed with a comic open: go straight back into it.
         if (store.wasReading) resumeLast()
@@ -140,11 +141,10 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 val book = source()
                 val opened = withContext(Dispatchers.IO) { ComicArchive.open(book.file, book.title) }
                 archive = opened
-                // On the save queue, so reopening a comic straight away still sees its latest save.
-                savedLayouts = withContext(saveDispatcher) { layoutStore.load(book.id) }
+                val saved = books.open(book.id, opened.title)
+                savedLayouts = saved.layouts
 
-                val direction = store.direction(book.id) ?: store.lastDirection
-                val saved = store.position(book.id)
+                val direction = saved.direction ?: store.lastDirection
                 val startPage = saved.page.coerceIn(0, opened.pageCount - 1)
                 store.lastBook = ReadingStore.LastBook(book.id, opened.title)
                 store.wasReading = true
@@ -235,7 +235,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         if (s.isEditing) return
         val newDirection = if (s.direction == ReadingDirection.LeftToRight) ReadingDirection.RightToLeft else ReadingDirection.LeftToRight
-        if (s.isOpen) store.setDirection(s.bookId, newDirection) else store.lastDirection = newDirection
+        store.lastDirection = newDirection
+        if (s.isOpen) viewModelScope.launch { saveQuietly { books.setDirection(s.bookId, newDirection) } }
         _state.update { it.copy(direction = newDirection) }
         if (s.isOpen) goTo(s.pageIndex, panel = 0)
     }
@@ -329,24 +330,31 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         }
         val index = s.pageIndex
         val bookId = s.bookId
-        val updated = if (editor.panels == editor.detected) {
-            savedLayouts - index
-        } else {
-            savedLayouts + (index to SavedLayout(editor.direction, editor.panels))
-        }
-        savedLayouts = updated
-        val layout = updated[index]?.layoutFor(s.direction) ?: detected[index to s.direction] ?: PageLayout.fullPage()
+        val saved = if (editor.panels == editor.detected) null else SavedLayout(editor.direction, editor.panels)
+        savedLayouts = if (saved == null) savedLayouts - index else savedLayouts + (index to saved)
+        val layout = saved?.layoutFor(s.direction) ?: detected[index to s.direction] ?: PageLayout.fullPage()
         _state.update {
             it.copy(editor = null, layout = layout, panelIndex = it.panelIndex.coerceIn(0, layout.panels.lastIndex))
         }
-        viewModelScope.launch(saveDispatcher) {
+        viewModelScope.launch {
             try {
-                layoutStore.save(bookId, updated)
+                books.saveLayout(bookId, index, saved)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _state.update { it.copy(error = "Couldn't save the panels: ${e.message}") }
             }
+        }
+    }
+
+    /** Runs a background save. A failure is logged rather than shown: losing a reading position isn't worth interrupting for. */
+    private suspend fun saveQuietly(write: suspend () -> Unit) {
+        try {
+            write()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("Paneru", "Couldn't save reading state", e)
         }
     }
 
