@@ -19,28 +19,28 @@ object ComicInspector {
 
     /**
      * Copies [input] to [scratch] (hashing it on the way) and inspects the copy. [scratch] is overwritten,
-     * and deleted afterwards. Use it for comics that aren't real files, like content Uris.
+     * and deleted afterwards. Use it for comics that aren't real files, like content Uris. [pdf] opens PDFs.
      */
-    fun inspect(input: InputStream, scratch: File): Inspection {
+    fun inspect(input: InputStream, scratch: File, pdf: PdfOpener? = null): Inspection {
         try {
             val digest = MessageDigest.getInstance("SHA-256")
             scratch.outputStream().use { out -> copyHashing(input, digest) { buffer, n -> out.write(buffer, 0, n) } }
-            return readPages(scratch, ComicPages.idFromSha256(digest.digest()))
+            return readPages(scratch, ComicPages.idFromSha256(digest.digest()), pdf)
         } finally {
             scratch.delete()
         }
     }
 
     /** Inspects a comic that's already a real file. */
-    fun inspectFile(file: File): Inspection {
+    fun inspectFile(file: File, pdf: PdfOpener? = null): Inspection {
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { copyHashing(it, digest) { _, _ -> } }
-        return readPages(file, ComicPages.idFromSha256(digest.digest()))
+        return readPages(file, ComicPages.idFromSha256(digest.digest()), pdf)
     }
 
-    private fun readPages(file: File, id: String): Inspection {
+    private fun readPages(file: File, id: String, pdf: PdfOpener?): Inspection {
         val pages = try {
-            PageArchives.open(file, File(file.path + ".pages"))
+            PageArchives.open(file, File(file.path + ".pages"), pdf)
         } catch (e: ComicFormatException) {
             return Inspection(id, 0, null, null) // not a comic this app can read (yet)
         }

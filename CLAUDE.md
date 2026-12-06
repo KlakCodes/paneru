@@ -45,11 +45,18 @@ feature list, controls and roadmap.
   ordering progress and undo history (capped at 50). Every action returns a new session.
 - `panels/BitmapGray.kt` shrinks a page to 800px on its long side and converts it to greyscale for detection.
 - `comic/PageArchive.kt` (pure, JVM-tested in `PageArchivesTest`): the one archive layer, used by the reader
-  and the library. `PageArchives.open(file, workDir)` picks the format from the first bytes, never the
+  and the library. `PageArchives.open(file, workDir, pdf)` picks the format from the first bytes, never the
   extension: zip → `ZipPageArchive` (`ZipFile`), RAR 4 → `RarPageArchive` (junrar 7.5.5, pure Java), 7z →
-  `SevenZipPageArchive` (Commons Compress 1.27.1 `SevenZFile`, with XZ for Java 1.10 for LZMA/LZMA2), and
-  RAR 5 and PDF get a clear `ComicFormatException`. Pages come out in `NaturalOrder` with junk
+  `SevenZipPageArchive` (Commons Compress 1.27.1 `SevenZFile`, with XZ for Java 1.10 for LZMA/LZMA2), PDF →
+  the `pdf` opener, and RAR 5 gets a clear `ComicFormatException`. Pages come out in `NaturalOrder` with junk
   (`__MACOSX`, dotfiles, ComicInfo.xml) skipped and `\` turned into `/`.
+- PDF: drawing pages needs Android (`PdfRenderer`), so the pure layer takes a `PdfOpener` (`(File) ->
+  PageArchive`) and refuses PDFs without one; JVM tests pass fakes. Android code always passes
+  `PdfPageArchive.opener` (`ComicArchive.open`, `Library.inspect`). `comic/PdfPageArchive.kt` is a
+  `RenderedPageArchive`: `render(index, maxSide)` draws a page on white at the size asked for, which
+  `ComicArchive.decodePage` uses directly; `readPage` gives a 1000px JPEG, used only for covers.
+  `PdfRenderer` opens one page at a time, so both are `@Synchronized`. A password gives a SecurityException,
+  turned into a message.
 - Solid archives (some RARs, nearly all 7z) can only be unpacked in archive order. `InOrderUnpacker` walks
   the archive once, writing each page to `workDir` as it passes, so every page is unpacked once and
   reading backwards is a file read; `workDir` is deleted on close. RAR uses it only for solid archives,
@@ -58,13 +65,13 @@ feature list, controls and roadmap.
   contents encrypted opens fine, so `SevenZipPageArchive.open` reads one byte through a second handle to
   hit the password check early; 7z decoder memory is capped at 128 MB (`MAX_MEMORY_KB`) so a huge
   dictionary gives a message instead of an OutOfMemoryError; PPMd and other unsupported methods say so.
-- `comic/ComicArchive.kt`: a `PageArchive` plus Android image decoding (sampled down to the screen size).
-  The reader's `workDir` is `cacheDir/pages`.
+- `comic/ComicArchive.kt`: a `PageArchive` plus Android image decoding (sampled down to the screen size),
+  or drawing for PDFs. The reader's `workDir` is `cacheDir/pages`.
 - `comic/ComicImporter.kt` copies a `content://` Uri (a library comic or "Open with") to
   `filesDir/library/current.cbz`, the single working copy (archive readers need a real file; the name is
-  historical and it may hold a CBR or CB7). It checks the file opens before replacing the previous comic,
-  and hashes while copying.
-- `comic/ComicPages.kt` (pure): which entries are pages, which files are comics (`.cbz`, `.cbr`, `.cb7`), titles
+  historical and it may hold any supported format). It checks the file opens before replacing the previous
+  comic, and hashes while copying.
+- `comic/ComicPages.kt` (pure): which entries are pages, which files are comics (`.cbz`, `.cbr`, `.cb7`, `.pdf`), titles
   from file names, and the comic id: the first 8 bytes of the SHA-256 of the whole file, so the same comic
   matches wherever it is. **Don't change the id scheme**: all reading data is keyed by it.
 - `comic/ComicInspector.kt` (pure, JVM-tested): gives a comic's id, page count and first page's bytes. It
@@ -74,8 +81,10 @@ feature list, controls and roadmap.
 - Test archives: `TestArchives` (test sources) builds CBZs, the data-descriptor CBZ above, RAR 4 archives
   (stored, optionally solid) byte by byte since there's no RAR tool, and CB7s with Commons Compress's own
   `SevenZOutputFile` (LZMA2, optionally encrypted; it can't write solid 7z, so the solid path is covered by
-  the RAR tests). `samples/test-pages.cbr` and `.cb7` were written with it. The `samples/` folder is also
-  the androidTest assets, and `SampleComicsTest` checks all three samples decode the same on the phone.
+  the RAR tests), and minimal PDFs (one DCTDecode JPEG per page, written by hand with an xref table).
+  `samples/test-pages.cbr`, `.cb7` and `.pdf` were written with it. The `samples/` folder is also the
+  androidTest assets, and `SampleComicsTest` checks every sample reads the same as the CBZ on the phone (PDF
+  pages by shape and colour, since they're drawn rather than decoded).
 - `library/db/`: Room, `paneru.db` (version 2; `MIGRATION_1_2` is tested in `MigrationTest`). `books` (id,
   title, direction or null if never chosen, page, panel, lastOpenedAt, pageCount), `page_layouts` (bookId +
   pageIndex, the direction the panels were ordered for), `layout_panels` (bookId + pageIndex + position, rect
@@ -146,7 +155,7 @@ feature list, controls and roadmap.
 
 ## Known gaps / next steps
 
-See the README's Known limitations and Roadmap. The library, CBR (RAR 4) and CB7 are in. Next formats:
-PDF, EPUB and RAR 5. An archive format means a `PageArchive` implementation, a branch in `PageArchives.Format`, and
+See the README's Known limitations and Roadmap. The library, CBR (RAR 4), CB7 and PDF are in. Next formats:
+EPUB and RAR 5. An archive format means a `PageArchive` implementation, a branch in `PageArchives.Format`, and
 the extension in `ComicPages.isComicFile`. RAR 5 has no pure-Java reader; it would need a native library
 (e.g. libarchive), which the README advertises not having, so ask first.

@@ -133,6 +133,55 @@ object TestArchives {
         }
     }
 
+    /** A JPEG for [pdf]: its bytes, its size in pixels, and whether it's greyscale. */
+    class JpegPage(val bytes: ByteArray, val width: Int, val height: Int, val grey: Boolean = false)
+
+    /**
+     * A minimal PDF in which each page is one JPEG drawn over the whole page, the way scanned comics are made
+     * into PDFs. The JPEG is embedded as-is (DCTDecode), and a page is as many points as the image is pixels.
+     */
+    fun pdf(pages: List<JpegPage>): ByteArray {
+        val out = ByteArrayOutputStream()
+        val offsets = mutableListOf<Int>()
+        fun ascii(s: String) = out.write(s.toByteArray(Charsets.ISO_8859_1))
+        fun obj(body: () -> Unit) {
+            offsets += out.size()
+            ascii("${offsets.size} 0 obj\n")
+            body()
+            ascii("\nendobj\n")
+        }
+        ascii("%PDF-1.4\n%âãÏÓ\n")
+        // Objects: 1 catalog, 2 page tree, then for each page: the page, its drawing commands, its image.
+        val pageIds = pages.indices.map { 3 + it * 3 }
+        obj { ascii("<< /Type /Catalog /Pages 2 0 R >>") }
+        obj { ascii("<< /Type /Pages /Kids [${pageIds.joinToString(" ") { "$it 0 R" }}] /Count ${pages.size} >>") }
+        for ((i, page) in pages.withIndex()) {
+            val id = pageIds[i]
+            obj {
+                ascii(
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${page.width} ${page.height}] " +
+                        "/Resources << /XObject << /Im0 ${id + 2} 0 R >> >> /Contents ${id + 1} 0 R >>",
+                )
+            }
+            val draw = "q ${page.width} 0 0 ${page.height} 0 0 cm /Im0 Do Q"
+            obj { ascii("<< /Length ${draw.length} >>\nstream\n$draw\nendstream") }
+            obj {
+                ascii(
+                    "<< /Type /XObject /Subtype /Image /Width ${page.width} /Height ${page.height} " +
+                        "/ColorSpace /${if (page.grey) "DeviceGray" else "DeviceRGB"} /BitsPerComponent 8 " +
+                        "/Filter /DCTDecode /Length ${page.bytes.size} >>\nstream\n",
+                )
+                out.write(page.bytes)
+                ascii("\nendstream")
+            }
+        }
+        val xref = out.size()
+        ascii("xref\n0 ${offsets.size + 1}\n0000000000 65535 f \n")
+        for (offset in offsets) ascii("%010d 00000 n \n".format(offset))
+        ascii("trailer\n<< /Size ${offsets.size + 1} /Root 1 0 R >>\nstartxref\n$xref\n%%EOF\n")
+        return out.toByteArray()
+    }
+
     /** Just the start of a RAR 5 archive: enough for its signature to be recognised. */
     fun rar5Signature(): ByteArray = byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00) + ByteArray(32)
 

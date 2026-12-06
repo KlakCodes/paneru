@@ -64,6 +64,26 @@ class ComicInspectorTest {
     }
 
     @Test
+    fun `pdfs are inspected through the pdf opener`() {
+        val bytes = "%PDF-1.7\nnot really drawn here".toByteArray()
+        val fake = object : PageArchive {
+            override val pageNames = listOf("page 1", "page 2", "page 3")
+            override fun readPage(index: Int) = "rendered ${index + 1}".toByteArray()
+            override fun close() = Unit
+        }
+        val result = ComicInspector.inspect(bytes.inputStream(), temp.root.resolve("scratch.cbz")) { fake }
+        assertEquals(3, result.pageCount)
+        assertEquals("page 1", result.coverName)
+        assertArrayEquals("rendered 1".toByteArray(), result.cover)
+        assertEquals(sha256Id(bytes), result.id)
+    }
+
+    @Test
+    fun `without a pdf opener a pdf isn't a comic`() {
+        assertEquals(0, inspect("%PDF-1.7\n".toByteArray()).pageCount)
+    }
+
+    @Test
     fun `id is the hash of the whole file, as when a comic is opened`() {
         val bytes = cbz("a.jpg", "b.jpg")
         assertEquals(sha256Id(bytes), inspect(bytes).id)
@@ -108,7 +128,8 @@ class ComicInspectorTest {
         assertTrue(ComicPages.isComicFile("Saga 01.cbr"))
         assertTrue(ComicPages.isComicFile("Saga 02.CBR"))
         assertTrue(ComicPages.isComicFile("Saga 01.cb7"))
-        assertFalse(ComicPages.isComicFile("Saga 01.pdf"))
+        assertTrue(ComicPages.isComicFile("Saga 01.pdf"))
+        assertFalse(ComicPages.isComicFile("Saga 01.epub"))
         assertFalse(ComicPages.isComicFile("._Saga 01.cbz"))
         assertFalse(ComicPages.isComicFile("cbz"))
         assertEquals("Saga 01", ComicPages.titleFromFileName("Saga 01.cbz"))

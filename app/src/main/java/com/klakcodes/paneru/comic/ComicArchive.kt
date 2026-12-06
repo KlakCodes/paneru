@@ -6,7 +6,7 @@ import java.io.Closeable
 import java.io.File
 
 /**
- * A comic (CBZ or CBR) opened for reading. Pages are decoded on demand.
+ * A comic (CBZ, CBR, CB7 or PDF) opened for reading. Pages are decoded (or, for PDFs, drawn) on demand.
  * Call from a background thread: everything here does file I/O.
  */
 class ComicArchive private constructor(
@@ -21,6 +21,9 @@ class ComicArchive private constructor(
      * Panels get zoomed to fill the screen, so pages are kept fairly large.
      */
     fun decodePage(index: Int, maxSide: Int): Bitmap {
+        // PDF pages are drawn, not decoded: draw them at the size wanted.
+        if (pages is RenderedPageArchive) return pages.render(index, maxSide)
+
         val bytes = pages.readPage(index)
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -37,6 +40,7 @@ class ComicArchive private constructor(
 
     companion object {
         /** @param workDir scratch space for formats that need it (solid CBRs); deleted on close. */
-        fun open(file: File, title: String, workDir: File): ComicArchive = ComicArchive(PageArchives.open(file, workDir), title)
+        fun open(file: File, title: String, workDir: File): ComicArchive =
+            ComicArchive(PageArchives.open(file, workDir, PdfPageArchive.opener), title)
     }
 }

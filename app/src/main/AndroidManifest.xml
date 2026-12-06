@@ -18,7 +18,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- Lets "Open with" in a file manager hand a CBZ, CBR or CB7 straight to the app. -->
+            <!-- Lets "Open with" in a file manager hand a comic (CBZ, CBR, CB7 or PDF) straight to the app. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -33,6 +33,7 @@
                 <data android:mimeType="application/x-rar-compressed" />
                 <data android:mimeType="application/x-cb7" />
                 <data android:mimeType="application/x-7z-compressed" />
+                <data android:mimeType="application/pdf" />
             </intent-filter>
         </activity>
     </application>

@@ -25,26 +25,36 @@ interface PageArchive : Closeable {
     /** Page names in reading order, with `/` as the folder separator. */
     val pageNames: List<String>
 
-    /** The raw image file of page [index]. */
+    /**
+     * The image file of page [index]: the page's own file for archives, or a rendered JPEG for PDFs (whose
+     * pages aren't images; the reader renders those directly at screen size instead).
+     */
     fun readPage(index: Int): ByteArray
 }
+
+/**
+ * Opens a PDF. PDF pages have to be drawn, which only Android can do (PdfRenderer), so this pure layer is
+ * handed an opener by the Android side; without one, PDFs are refused with a message.
+ */
+typealias PdfOpener = (File) -> PageArchive
 
 object PageArchives {
 
     /**
      * Opens [file] as a comic, by what's inside it rather than its extension (plenty of .cbr files are
-     * really zips). [workDir] is where RAR pages may be unpacked; it's created if needed and deleted on close.
+     * really zips). [workDir] is where RAR and 7z pages may be unpacked; it's created if needed and deleted on
+     * close. [pdf] opens PDFs (see [PdfOpener]).
      *
      * @throws ComicFormatException for anything that isn't a readable comic, with a message for the reader.
      */
-    fun open(file: File, workDir: File): PageArchive {
+    fun open(file: File, workDir: File, pdf: PdfOpener? = null): PageArchive {
         val archive = when (Format.of(file)) {
             Format.Rar4 -> RarPageArchive.open(file, workDir)
             Format.Rar5 -> throw ComicFormatException(
                 "This CBR is a RAR 5 archive, which Paneru can't read yet. Re-saving it as CBZ (or as an older RAR) works.",
             )
             Format.SevenZip -> SevenZipPageArchive.open(file, workDir)
-            Format.Pdf -> throw ComicFormatException("This is a PDF. Paneru reads CBZ, CBR and CB7 so far.")
+            Format.Pdf -> pdf?.invoke(file) ?: throw ComicFormatException("PDFs can't be opened here.")
             Format.Zip, Format.Unknown -> ZipPageArchive.open(file)
         }
         if (archive.pageNames.isEmpty()) {
@@ -98,7 +108,7 @@ internal class ZipPageArchive private constructor(private val zip: ZipFile, priv
             val zip = try {
                 ZipFile(file)
             } catch (e: Exception) {
-                throw ComicFormatException("This doesn't look like a comic (CBZ, CBR or CB7).")
+                throw ComicFormatException("This doesn't look like a comic (CBZ, CBR, CB7 or PDF).")
             }
             val entries = zip.entries().asSequence().filter { !it.isDirectory }.toList()
             return ZipPageArchive(zip, PageArchives.pagesInOrder(entries) { it.name })

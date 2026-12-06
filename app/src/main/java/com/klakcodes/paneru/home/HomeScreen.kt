@@ -196,9 +196,9 @@ private fun EmptyLibrary(hasFolders: Boolean, continueTitle: String?, actions: H
         Spacer(Modifier.height(12.dp))
         Text(
             if (hasFolders) {
-                "No comics (CBZ, CBR or CB7) were found in your linked folders yet."
+                "No comics (CBZ, CBR, CB7 or PDF) were found in your linked folders yet."
             } else {
-                "Link a folder of comics (CBZ, CBR or CB7) and Paneru reads them from there. Nothing is copied or changed."
+                "Link a folder of comics (CBZ, CBR, CB7 or PDF) and Paneru reads them from there. Nothing is copied or changed."
             },
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
@@ -354,7 +354,7 @@ private fun FoldersDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (folders.isEmpty()) {
-                    Text("No folders linked yet. Paneru reads the CBZ, CBR and CB7 comics in a linked folder, and in the folders inside it.")
+                    Text("No folders linked yet. Paneru reads the comics (CBZ, CBR, CB7 and PDF) in a linked folder, and in the folders inside it.")
                 }
                 for (folder in folders) {
                     Row(verticalAlignment = Alignment.CenterVertically) {

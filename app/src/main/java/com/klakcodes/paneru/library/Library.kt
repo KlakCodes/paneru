@@ -13,6 +13,7 @@ import android.util.LruCache
 import com.klakcodes.paneru.comic.ComicFormatException
 import com.klakcodes.paneru.comic.ComicInspector
 import com.klakcodes.paneru.comic.ComicPages
+import com.klakcodes.paneru.comic.PdfPageArchive
 import com.klakcodes.paneru.library.db.FolderEntity
 import com.klakcodes.paneru.library.db.LibraryDao
 import com.klakcodes.paneru.library.db.LibraryFileEntity
@@ -35,7 +36,7 @@ import java.io.FileNotFoundException
 
 /**
  * The comic library: folders the reader linked (read in place, never copied or changed) and comics added
- * one at a time. Scans find new and changed CBZ, CBR and CB7 files, read each once for its id, page count and cover, and
+ * one at a time. Scans find new and changed comic files (CBZ, CBR, CB7, PDF), read each once for its id, page count and cover, and
  * forget files that are gone. Reading data lives in [BookStore] and is never deleted here.
  *
  * Scans run in the app's own scope, so leaving the home screen doesn't stop them.
@@ -95,7 +96,7 @@ class Library(
             val found = queryFound(uri) ?: throw FileNotFoundException()
             scanLock.withLock {
                 val bookId = readAndRecord(Uri.parse(found.uri), found.name)
-                    ?: throw ComicFormatException("That file isn't a comic Paneru can read (CBZ, CBR or CB7).")
+                    ?: throw ComicFormatException("That file isn't a comic Paneru can read (CBZ, CBR, CB7 or PDF).")
                 // Adding a comic on purpose brings it back if it was removed before.
                 dao.upsertFile(LibraryScan.row(found, folderUri = null, bookId = bookId, previous = null))
             }
@@ -187,7 +188,7 @@ class Library(
     private fun inspect(uri: Uri): ComicInspector.Inspection {
         val scratch = File.createTempFile("inspect", ".cbz", app.cacheDir)
         return (resolver.openInputStream(uri) ?: throw FileNotFoundException(uri.toString())).use { input ->
-            ComicInspector.inspect(input, scratch)
+            ComicInspector.inspect(input, scratch, PdfPageArchive.opener)
         }
     }
 
@@ -239,7 +240,7 @@ class Library(
 
     // --- Storage Access Framework helpers ---
 
-    /** Every CBZ, CBR and CB7 under a linked folder, including subfolders (but not hidden ones). */
+    /** Every comic file (CBZ, CBR, CB7, PDF) under a linked folder, including subfolders (but not hidden ones). */
     private fun listComics(tree: Uri): List<LibraryScan.Found> {
         val found = mutableListOf<LibraryScan.Found>()
         val pending = ArrayDeque<Pair<String, Int>>()

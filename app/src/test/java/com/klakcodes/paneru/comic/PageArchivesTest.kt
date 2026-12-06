@@ -130,8 +130,39 @@ class PageArchivesTest {
         assertRefused(whole.copyOf(whole.size / 2), "CB7")
     }
 
+    /** Stands in for Android's PDF renderer, which JVM tests don't have. */
+    private class FakePdf(override val pageNames: List<String>) : PageArchive {
+        override fun readPage(index: Int) = pageNames[index].toByteArray()
+        override fun close() = Unit
+    }
+
     @Test
-    fun `pdf gets a clear message`() = assertRefused("%PDF-1.7\n".toByteArray(), "PDF")
+    fun `pdfs go to the pdf opener, by contents not name`() {
+        var opened: File? = null
+        val opener: PdfOpener = { file -> opened = file; FakePdf(listOf("page 1", "page 2")) }
+        val file = file("%PDF-1.7\n...".toByteArray(), "mislabelled.cbz")
+        PageArchives.open(file, workDir, opener).use { assertEquals(listOf("page 1", "page 2"), it.pageNames) }
+        assertEquals(file, opened)
+    }
+
+    @Test
+    fun `without a pdf opener, pdfs are refused`() = assertRefused("%PDF-1.7\n".toByteArray(), "PDF")
+
+    @Test
+    fun `a pdf with no pages is refused`() {
+        try {
+            PageArchives.open(file("%PDF-1.7\n".toByteArray()), workDir) { FakePdf(emptyList()) }.close()
+            fail("expected a ComicFormatException")
+        } catch (e: ComicFormatException) {
+            assertTrue(e.message!!.contains("no page"))
+        }
+    }
+
+    @Test
+    fun `other files are never sent to the pdf opener`() {
+        val opener: PdfOpener = { fail("not a PDF"); FakePdf(emptyList()) }
+        PageArchives.open(file(cbz("a.jpg")), workDir, opener).use { assertEquals(listOf("a.jpg"), it.pageNames) }
+    }
 
     @Test
     fun `archives without pages, and other files, are refused`() {
