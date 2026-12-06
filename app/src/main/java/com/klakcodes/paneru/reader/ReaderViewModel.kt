@@ -108,6 +108,20 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     /** Opens a comic the user picked. A comic read before opens where it was left. */
     fun open(uri: Uri) = startOpening { ComicImporter.import(getApplication(), uri) }
 
+    /**
+     * Opens a comic from the library. If it's the comic already copied in for reading, that copy is used,
+     * which saves copying a big file again.
+     */
+    fun openFromLibrary(bookId: String, uri: Uri) {
+        val last = store.lastBook
+        if (last?.id == bookId && ComicImporter.currentFile(getApplication()).exists()) resumeLast() else open(uri)
+    }
+
+    fun clearError() = _state.update { it.copy(error = null) }
+
+    /** The id of the comic kept for "Continue reading", if there is one. */
+    fun lastBookId(): String? = store.lastBook?.id
+
     /** Reopens the comic kept for "Continue reading". */
     fun resumeLast() {
         val last = store.lastBook ?: return
