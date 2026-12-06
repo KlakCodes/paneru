@@ -10,9 +10,10 @@ detection is plain Kotlin.
 
 ## What works in this first version (0.1.0-alpha)
 
-- **CBZ and CBR comics.** CBR support covers RAR 1.5 to 4.x archives, solid ones included. A file is read
-  by what it really is, so a CBR that is secretly a zip (or the other way round) still opens.
-- **A library of your comics.** Link one or more folders and Paneru finds the CBZ and CBR files in them (and in
+- **CBZ, CBR and CB7 comics.** CBR support covers RAR 1.5 to 4.x archives, solid ones included; CB7 covers
+  7-Zip archives with the usual compression (LZMA, LZMA2, Deflate, BZip2). A file is read
+  by what it really is, so a CBR that is secretly a zip (or any other mix-up) still opens.
+- **A library of your comics.** Link one or more folders and Paneru finds the comics in them (and in
   the folders inside them), reading them where they are: nothing is copied into the app, moved or changed.
   You can also add single comics, or use "Open with Paneru" from a file manager.
 - **Cover grid** on the home screen, most recently read first, with a progress bar on each comic and
@@ -78,7 +79,7 @@ automatic page.
 1. Open the `Paneru` folder in Android Studio and let Gradle sync. The build versions are the same as
    BearInMind and RecipeBox (AGP 9.4.1, Gradle 9.6.0, Kotlin 2.2.10).
 2. Run the unit tests: `./gradlew test` (on Windows: `.\gradlew test`).
-3. Run the app, copy `samples/test-pages.cbz` and `test-pages.cbr` (or comics you own) into a folder on the phone, and link that
+3. Run the app, copy the `samples/test-pages` comics (CBZ, CBR and CB7) or comics you own into a folder on the phone, and link that
    folder. Turn on **Show detected panels** to check what was found.
 
 ## App icon
@@ -108,11 +109,15 @@ pages.
 
 ## Known limitations
 
-- **CBZ and CBR only so far.** CB7 and PDF are recognised and give a clear message.
+- **CBZ, CBR and CB7 only so far.** PDF is recognised and gives a clear message.
+- **Some CB7s can't be read:** ones compressed with PPMd (an unusual 7-Zip setting), password-protected or
+  split into parts, and ones packed with settings that need more than 128 MB of memory to unpack (7-Zip's
+  "ultra" setting needs about 64 MB, so normal comics are fine). Each gives a clear message.
 - **RAR 5 CBRs can't be read yet** (junrar, the pure-Java RAR reader Paneru uses, stops at RAR 4). They
   give a clear message; re-saving them as CBZ works. Password-protected and multi-part RARs can't be read
   either.
-- **Solid CBRs** have to be unpacked in order, so jumping far ahead in one takes a moment the first time.
+- **Solid CBRs and CB7s** (CB7s nearly always are) have to be unpacked in order, so jumping far ahead in
+  one takes a moment the first time.
   Unpacked pages are kept in the app's cache while the comic is open, then deleted.
 - **A speech bubble or piece of art that crosses a gutter** joins the panels on either side of it into one.
   This is the most common failure on real comics. Fix it with **Edit panels → Split**.
@@ -121,7 +126,7 @@ pages.
   file), so a large comic takes a moment to open. Reopening the comic you were last reading skips the copy.
 - **The first scan of a big folder takes a while:** each new comic is read once, all the way through, to
   recognise it and make its cover. Later scans only read new or changed files.
-- Only `.cbz` and `.cbr` files are picked up from folders. Comics on cloud drives can be slow, or may not appear,
+- Only `.cbz`, `.cbr` and `.cb7` files are picked up from folders. Comics on cloud drives can be slow, or may not appear,
   depending on the app that provides the folder.
 - A comic removed from a linked folder's library stays hidden while the folder is linked. To get it back,
   unlink the folder and link it again, or add the file on its own.
@@ -141,7 +146,7 @@ pages.
 app/src/main/java/com/klakcodes/paneru/
 ├── MainActivity.kt          Folder and file pickers, "Open with" intent, switches between home and reader
 ├── PaneruApp.kt             Application and the small AppContainer (database, BookStore, Library)
-├── comic/                   CBZ and CBR reading (PageArchive: ZipFile or junrar; ComicArchive decodes pages),
+├── comic/                   Comic archives (PageArchive: ZipFile, junrar or Commons Compress; ComicArchive decodes pages),
 │                            one-pass reading for the library (ComicInspector),
 │                            copying a comic in to read it (ComicImporter), page rules (ComicPages), NaturalOrder
 ├── library/                 BookStore (per-comic data in Room: position, direction, edited panels),
@@ -158,6 +163,7 @@ art/                         The app icon as an SVG and the 512px Play Store ima
 app/schemas/                 Exported Room schemas (checked in, for testing future migrations)
 samples/test-pages.cbz       Five generated pages: a grid, mixed rows, slanted manga panels and a splash page
 samples/test-pages.cbr       The same five pages as a solid RAR 4 CBR (written by TestArchives.rar4)
+samples/test-pages.cb7       The same five pages as an LZMA2 CB7 (written by TestArchives.cb7)
 ```
 
 ## Roadmap
@@ -165,7 +171,7 @@ samples/test-pages.cbr       The same five pages as a solid RAR 4 CBR (written b
 - ~~**Milestone 2: fixing mistakes.** Edit panels by hand on a page: split, merge, redraw or reorder. Save the
   layouts and reading direction per book (Room).~~ Done.
 - **Milestone 3: formats and library.** ~~A library grid with covers and reading progress, from linked
-  folders.~~ Done. ~~CBR (junrar).~~ Done, RAR 4 only. Still to do: CB7, PDF (PdfRenderer), EPUB comics,
+  folders.~~ Done. ~~CBR (junrar).~~ Done, RAR 4 only. ~~CB7.~~ Done. Still to do: PDF (PdfRenderer), EPUB comics,
   and RAR 5 (which needs a native library such as libarchive, or a different Java decoder).
 - **Milestone 4: smarter detection.** Handle speech bubbles that cross gutters. Optionally add an on-device
   ML panel model (TensorFlow Lite or ONNX) for hard pages, with XY-cut as the fallback.

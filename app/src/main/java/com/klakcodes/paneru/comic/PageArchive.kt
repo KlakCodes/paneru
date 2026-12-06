@@ -5,6 +5,10 @@ import com.github.junrar.exception.RarException
 import com.github.junrar.exception.UnsupportedRarEncryptedException
 import com.github.junrar.exception.UnsupportedRarV5Exception
 import com.github.junrar.rarfile.FileHeader
+import org.apache.commons.compress.MemoryLimitException
+import org.apache.commons.compress.PasswordRequiredException
+import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
+import org.apache.commons.compress.archivers.sevenz.SevenZFile
 import java.io.Closeable
 import java.io.File
 import java.io.OutputStream
@@ -39,8 +43,8 @@ object PageArchives {
             Format.Rar5 -> throw ComicFormatException(
                 "This CBR is a RAR 5 archive, which Paneru can't read yet. Re-saving it as CBZ (or as an older RAR) works.",
             )
-            Format.SevenZip -> throw ComicFormatException("This is a CB7 (7-Zip) comic. Paneru reads CBZ and CBR so far.")
-            Format.Pdf -> throw ComicFormatException("This is a PDF. Paneru reads CBZ and CBR so far.")
+            Format.SevenZip -> SevenZipPageArchive.open(file, workDir)
+            Format.Pdf -> throw ComicFormatException("This is a PDF. Paneru reads CBZ, CBR and CB7 so far.")
             Format.Zip, Format.Unknown -> ZipPageArchive.open(file)
         }
         if (archive.pageNames.isEmpty()) {
@@ -94,7 +98,7 @@ internal class ZipPageArchive private constructor(private val zip: ZipFile, priv
             val zip = try {
                 ZipFile(file)
             } catch (e: Exception) {
-                throw ComicFormatException("This doesn't look like a comic (CBZ or CBR).")
+                throw ComicFormatException("This doesn't look like a comic (CBZ, CBR or CB7).")
             }
             val entries = zip.entries().asSequence().filter { !it.isDirectory }.toList()
             return ZipPageArchive(zip, PageArchives.pagesInOrder(entries) { it.name })
@@ -118,38 +122,26 @@ internal class RarPageArchive private constructor(
 
     override val pageNames: List<String> = pages.map { nameOf(it) }
 
-    private val solid = rar.mainHeader.isSolid
-
-    /** Solid archives only: every file header in archive order, and how far unpacking has got. */
+    /** Every file in archive order; solid archives are unpacked through it, in that order. */
     private val allFiles = rar.fileHeaders.filter { !it.isDirectory }
-    private val pageSet = pages.toHashSet()
-    private var unpacked = 0
-    private val unpackedPages = HashMap<FileHeader, File>()
+    private val archiveIndex = pages.map { page -> allFiles.indexOfFirst { it === page } }
+
+    private val unpacker: InOrderUnpacker? = if (rar.mainHeader.isSolid) {
+        val pageSet = pages.toHashSet()
+        InOrderUnpacker(workDir, allFiles.size, isPage = { allFiles[it] in pageSet }) { i, out ->
+            rar.extractFile(allFiles[i], out ?: NullOutput) // non-pages still have to be unpacked to keep in step
+        }
+    } else {
+        null
+    }
 
     @Synchronized
-    override fun readPage(index: Int): ByteArray {
-        val header = pages[index]
-        try {
-            if (!solid) return extract(header)
-            unpackedPages[header]?.let { return it.readBytes() }
-            workDir.mkdirs()
-            while (unpacked < allFiles.size) {
-                val next = allFiles[unpacked++]
-                if (next in pageSet) {
-                    val out = File(workDir, "page$unpacked")
-                    out.outputStream().use { rar.extractFile(next, it) }
-                    unpackedPages[next] = out
-                    if (next === header) return out.readBytes()
-                } else {
-                    rar.extractFile(next, NullOutput) // still has to be unpacked to keep the stream in step
-                }
-            }
-            throw ComicFormatException("Page ${index + 1} couldn't be unpacked.")
-        } catch (e: RarException) {
-            throw ComicFormatException("Page ${index + 1} couldn't be unpacked: this CBR may be damaged.")
-        } catch (e: java.io.IOException) {
-            throw ComicFormatException("Page ${index + 1} couldn't be unpacked: this CBR may be damaged.")
-        }
+    override fun readPage(index: Int): ByteArray = try {
+        unpacker?.read(archiveIndex[index]) ?: extract(pages[index])
+    } catch (e: RarException) {
+        throw ComicFormatException("Page ${index + 1} couldn't be unpacked: this CBR may be damaged.")
+    } catch (e: java.io.IOException) {
+        throw ComicFormatException("Page ${index + 1} couldn't be unpacked: this CBR may be damaged.")
     }
 
     private fun extract(header: FileHeader): ByteArray {
@@ -162,11 +154,6 @@ internal class RarPageArchive private constructor(
     override fun close() {
         rar.close()
         workDir.deleteRecursively()
-    }
-
-    private object NullOutput : OutputStream() {
-        override fun write(b: Int) = Unit
-        override fun write(b: ByteArray, off: Int, len: Int) = Unit
     }
 
     companion object {
@@ -194,6 +181,144 @@ internal class RarPageArchive private constructor(
                 throw ComicFormatException("This CBR couldn't be read. It may be damaged or incomplete.")
             }
             return RarPageArchive(rar, workDir, PageArchives.pagesInOrder(files, ::nameOf))
+        }
+    }
+}
+
+/**
+ * Unpacks a solid archive's files strictly in archive order (the only order they can be unpacked in), keeping
+ * each page in [workDir] so it's only ever unpacked once. Reading page 40 first unpacks pages 1 to 40; reading
+ * page 3 after that is then just a file read.
+ *
+ * @param count how many files the archive has.
+ * @param isPage whether the file at an archive position is a page (other files are unpacked and thrown away).
+ * @param unpackNext unpacks the file at the given position, which is always the next one, into the stream,
+ *   or nowhere when the stream is null.
+ */
+internal class InOrderUnpacker(
+    private val workDir: File,
+    private val count: Int,
+    private val isPage: (Int) -> Boolean,
+    private val unpackNext: (index: Int, out: OutputStream?) -> Unit,
+) {
+    private var next = 0
+    private val unpacked = HashMap<Int, File>()
+
+    /** The bytes of the file at archive position [index], which must be a page. */
+    fun read(index: Int): ByteArray {
+        unpacked[index]?.let { return it.readBytes() }
+        require(index >= next) { "File $index was skipped" }
+        workDir.mkdirs()
+        while (next < count) {
+            val i = next++
+            if (isPage(i)) {
+                val file = File(workDir, "file$i")
+                file.outputStream().use { unpackNext(i, it) }
+                unpacked[i] = file
+                if (i == index) return file.readBytes()
+            } else {
+                unpackNext(i, null)
+            }
+        }
+        throw java.io.IOException("The archive ended before file $index")
+    }
+}
+
+/** Swallows whatever is written to it. */
+internal object NullOutput : OutputStream() {
+    override fun write(b: Int) = Unit
+    override fun write(b: ByteArray, off: Int, len: Int) = Unit
+}
+
+/**
+ * A CB7 (7-Zip), read with Apache Commons Compress (LZMA and LZMA2 come from XZ for Java). 7z archives are
+ * nearly always solid, so files are unpacked in archive order through an [InOrderUnpacker]. Commons Compress
+ * isn't thread-safe, so reads are serialised.
+ */
+internal class SevenZipPageArchive private constructor(
+    private val sevenZ: SevenZFile,
+    private val workDir: File,
+    entries: List<SevenZArchiveEntry>,
+    private val pages: List<Int>,
+) : PageArchive {
+
+    override val pageNames: List<String> = pages.map { nameOf(entries[it]) }
+
+    private val pageSet = pages.toHashSet()
+
+    private val unpacker = InOrderUnpacker(workDir, entries.size, isPage = { it in pageSet }) { i, out ->
+        val entry = sevenZ.nextEntry ?: throw java.io.IOException("The archive ended early")
+        check(entry === entries[i] || entry.name == entries[i].name) { "7z entries out of step" }
+        if (out != null && entry.hasStream()) {
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val n = sevenZ.read(buffer)
+                if (n == -1) break
+                out.write(buffer, 0, n)
+            }
+        }
+        // Moving on to the next entry skips whatever wasn't read of this one.
+    }
+
+    @Synchronized
+    override fun readPage(index: Int): ByteArray = try {
+        unpacker.read(pages[index])
+    } catch (e: PasswordRequiredException) {
+        throw ComicFormatException(PASSWORD_MESSAGE)
+    } catch (e: MemoryLimitException) {
+        throw ComicFormatException("This CB7 was packed with settings that need more memory than Paneru allows.")
+    } catch (e: java.io.IOException) {
+        if (e.message?.contains("unsupported", ignoreCase = true) == true) {
+            throw ComicFormatException("This CB7 uses a kind of compression Paneru can't unpack (${e.message}).")
+        }
+        throw ComicFormatException("Page ${index + 1} couldn't be unpacked: this CB7 may be damaged.")
+    }
+
+    override fun close() {
+        sevenZ.close()
+        workDir.deleteRecursively()
+    }
+
+    companion object {
+        private const val MAX_MEMORY_KB = 128 * 1024
+        private const val PASSWORD_MESSAGE = "This CB7 is password-protected, which Paneru can't open."
+
+        private fun nameOf(entry: SevenZArchiveEntry) = entry.name.orEmpty().replace('\\', '/')
+
+        fun open(file: File, workDir: File): SevenZipPageArchive {
+            val sevenZ = try {
+                // 7z's "ultra" setting needs about 64 MB to unpack. Much more than that would run the phone out
+                // of memory and crash, so refuse it with a message instead.
+                SevenZFile.builder().setFile(file).setMaxMemoryLimitKb(MAX_MEMORY_KB).get()
+            } catch (e: PasswordRequiredException) {
+                throw ComicFormatException(PASSWORD_MESSAGE)
+            } catch (e: Exception) {
+                throw ComicFormatException("This CB7 couldn't be read. It may be damaged or split into parts.")
+            }
+            // Every entry, in archive order (getNextEntry walks the same list), folders included.
+            val entries = sevenZ.entries.toList()
+            // With only the contents encrypted, the file list still opens. Reading one byte through a second
+            // handle sets up the decoder, which asks for the password at once: catch it here, not on page 1.
+            try {
+                SevenZFile.builder().setFile(file).setMaxMemoryLimitKb(MAX_MEMORY_KB).get().use { probe ->
+                    while (true) {
+                        val entry = probe.nextEntry ?: break
+                        if (entry.hasStream()) {
+                            probe.read()
+                            break
+                        }
+                    }
+                }
+            } catch (e: PasswordRequiredException) {
+                sevenZ.close()
+                throw ComicFormatException(PASSWORD_MESSAGE)
+            } catch (e: java.io.IOException) {
+                // Anything else shows up, with its own message, when the page is read.
+            }
+            val pages = PageArchives.pagesInOrder(entries.indices.filter { !entries[it].isDirectory && entries[it].hasStream() }) {
+                nameOf(entries[it])
+            }
+            return SevenZipPageArchive(sevenZ, workDir, entries, pages)
         }
     }
 }

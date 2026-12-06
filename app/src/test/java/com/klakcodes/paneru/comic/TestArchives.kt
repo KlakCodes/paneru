@@ -1,6 +1,9 @@
 package com.klakcodes.paneru.comic
 
+import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
+import org.apache.commons.compress.archivers.sevenz.SevenZOutputFile
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.zip.CRC32
@@ -99,6 +102,35 @@ object TestArchives {
         }
         out.write(rarBlock(0x7B, 0x4000, ByteArray(0))) // end of archive
         return out.toByteArray()
+    }
+
+    fun cb7(vararg names: String, password: String? = null): ByteArray = cb7(names.map { it to it.toByteArray() }, password)
+
+    /**
+     * A 7z archive (CB7), compressed with LZMA2 as 7-Zip does by default, written with Commons Compress's own
+     * writer (there's no 7-Zip tool on the build machine). Names ending in `/` become folders. With
+     * [password], the contents are encrypted.
+     */
+    fun cb7(files: List<Pair<String, ByteArray>>, password: String? = null): ByteArray {
+        val file = File.createTempFile("test", ".cb7")
+        try {
+            val out = if (password == null) SevenZOutputFile(file) else SevenZOutputFile(file, password.toCharArray())
+            out.use {
+                for ((name, data) in files) {
+                    val folder = name.endsWith("/")
+                    val entry = SevenZArchiveEntry()
+                    entry.setName(name.removeSuffix("/"))
+                    entry.setDirectory(folder)
+                    entry.setHasStream(!folder && data.isNotEmpty())
+                    out.putArchiveEntry(entry)
+                    if (entry.hasStream()) out.write(data)
+                    out.closeArchiveEntry()
+                }
+            }
+            return file.readBytes()
+        } finally {
+            file.delete()
+        }
     }
 
     /** Just the start of a RAR 5 archive: enough for its signature to be recognised. */

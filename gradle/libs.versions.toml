@@ -14,6 +14,9 @@ androidxTestRunner = "1.7.0"
 androidxTestExtJunit = "1.3.0"
 # Pure-Java RAR reader for CBR (RAR 1.5 to 4.x; not RAR 5).
 junrar = "7.5.5"
+# CB7: Apache Commons Compress reads 7z; XZ for Java supplies LZMA and LZMA2, which most 7z files use.
+commonsCompress = "1.27.1"
+xz = "1.10"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -33,6 +36,8 @@ androidx-test-runner = { group = "androidx.test", name = "runner", version.ref =
 androidx-test-ext-junit = { group = "androidx.test.ext", name = "junit", version.ref = "androidxTestExtJunit" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 junrar = { group = "com.github.junrar", name = "junrar", version.ref = "junrar" }
+commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commonsCompress" }
+xz = { group = "org.tukaani", name = "xz", version.ref = "xz" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

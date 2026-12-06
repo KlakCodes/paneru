@@ -1,5 +1,6 @@
 package com.klakcodes.paneru.comic
 
+import com.klakcodes.paneru.comic.TestArchives.cb7
 import com.klakcodes.paneru.comic.TestArchives.cbz
 import com.klakcodes.paneru.comic.TestArchives.rar4
 import org.junit.Assert.assertArrayEquals
@@ -82,6 +83,7 @@ class PageArchivesTest {
     fun `the format comes from the contents, not the name`() {
         open(cbz("a.jpg"), "really-a-zip.cbr").use { assertEquals(listOf("a.jpg"), it.pageNames) }
         open(rar4("a.jpg"), "really-a-rar.cbz").use { assertEquals(listOf("a.jpg"), it.pageNames) }
+        open(cb7("a.jpg"), "really-a-7z.cbr").use { assertEquals(listOf("a.jpg"), it.pageNames) }
     }
 
     @Test
@@ -93,10 +95,43 @@ class PageArchivesTest {
     fun `rar 5 gets a clear message`() = assertRefused(TestArchives.rar5Signature(), "RAR 5")
 
     @Test
-    fun `cb7 and pdf get a clear message`() {
-        assertRefused(byteArrayOf(0x37, 0x7A, 0xBC.toByte(), 0xAF.toByte(), 0x27, 0x1C, 0, 4) + ByteArray(24), "CB7")
-        assertRefused("%PDF-1.7\n".toByteArray(), "PDF")
+    fun `cb7 pages come in natural order, junk and folders skipped`() {
+        open(cb7("vol1/", "vol1/p10.jpg", "vol1/p2.jpg", "ComicInfo.xml", "vol1/.thumb.jpg", "vol1/p1.jpg"), "comic.cb7").use {
+            it.assertPages("vol1/p1.jpg", "vol1/p2.jpg", "vol1/p10.jpg")
+        }
     }
+
+    @Test
+    fun `cb7 pages can be read in any order, and the unpacked pages are cleaned up`() {
+        open(cb7("c.jpg", "notes.txt", "a.jpg", "b.jpg")).use { sevenZ ->
+            assertArrayEquals("c.jpg".toByteArray(), sevenZ.readPage(2)) // the last file: unpacks everything before it
+            assertArrayEquals("a.jpg".toByteArray(), sevenZ.readPage(0))
+            assertArrayEquals("b.jpg".toByteArray(), sevenZ.readPage(1))
+            assertArrayEquals("c.jpg".toByteArray(), sevenZ.readPage(2))
+        }
+        assertFalse("work folder deleted on close", workDir.exists())
+    }
+
+    @Test
+    fun `cb7 with real-sized pages round-trips`() {
+        val random = kotlin.random.Random(7)
+        val pages = (1..6).map { "p$it.jpg" to ByteArray(200_000 + it * 1000) { _ -> random.nextInt().toByte() } }
+        open(TestArchives.cb7(pages)).use { sevenZ ->
+            for (i in pages.indices.reversed()) assertArrayEquals("page $i", pages[i].second, sevenZ.readPage(i))
+        }
+    }
+
+    @Test
+    fun `a password-protected cb7 gets a clear message`() = assertRefused(cb7("a.jpg", password = "secret"), "password")
+
+    @Test
+    fun `a cut-off cb7 is refused`() {
+        val whole = cb7("a.jpg", "b.jpg")
+        assertRefused(whole.copyOf(whole.size / 2), "CB7")
+    }
+
+    @Test
+    fun `pdf gets a clear message`() = assertRefused("%PDF-1.7\n".toByteArray(), "PDF")
 
     @Test
     fun `archives without pages, and other files, are refused`() {

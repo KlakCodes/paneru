@@ -53,6 +53,17 @@ class ComicInspectorTest {
     }
 
     @Test
+    fun `cb7 comics are inspected too`() {
+        val bytes = TestArchives.cb7("p03.jpg", "p01.jpg", "p02.jpg", "ComicInfo.xml")
+        val result = inspect(bytes)
+        assertEquals(3, result.pageCount)
+        assertEquals("p01.jpg", result.coverName)
+        assertArrayEquals("p01.jpg".toByteArray(), result.cover)
+        assertEquals(sha256Id(bytes), result.id)
+        assertFalse(temp.root.resolve("scratch.cbz.pages").exists())
+    }
+
+    @Test
     fun `id is the hash of the whole file, as when a comic is opened`() {
         val bytes = cbz("a.jpg", "b.jpg")
         assertEquals(sha256Id(bytes), inspect(bytes).id)
@@ -96,7 +107,7 @@ class ComicInspectorTest {
         assertTrue(ComicPages.isComicFile("SHOUT.CBZ"))
         assertTrue(ComicPages.isComicFile("Saga 01.cbr"))
         assertTrue(ComicPages.isComicFile("Saga 02.CBR"))
-        assertFalse(ComicPages.isComicFile("Saga 01.cb7"))
+        assertTrue(ComicPages.isComicFile("Saga 01.cb7"))
         assertFalse(ComicPages.isComicFile("Saga 01.pdf"))
         assertFalse(ComicPages.isComicFile("._Saga 01.cbz"))
         assertFalse(ComicPages.isComicFile("cbz"))

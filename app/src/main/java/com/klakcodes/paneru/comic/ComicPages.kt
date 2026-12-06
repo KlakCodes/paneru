@@ -16,10 +16,10 @@ object ComicPages {
         return name.substringAfterLast('.', "").lowercase() in imageExtensions
     }
 
-    /** Files the library picks up: CBZ and CBR. (Which one a file really is gets checked from its contents.) */
+    /** Files the library picks up: CBZ, CBR and CB7. (Which one a file really is gets checked from its contents.) */
     fun isComicFile(name: String): Boolean = !name.startsWith(".") && name.substringAfterLast('.', "").lowercase() in comicExtensions
 
-    private val comicExtensions = setOf("cbz", "cbr")
+    private val comicExtensions = setOf("cbz", "cbr", "cb7")
 
     /** A comic's title from its file name: the name without its extension. */
     fun titleFromFileName(name: String): String = name.substringBeforeLast('.').ifBlank { name }
