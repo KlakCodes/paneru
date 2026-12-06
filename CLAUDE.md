@@ -53,10 +53,11 @@ feature list, controls and roadmap.
 - `comic/ComicPages.kt` (pure): which entries are pages, which files are comics (`.cbz` only for now), titles
   from file names, and the comic id: the first 8 bytes of the SHA-256 of the whole file, so the same comic
   matches wherever it is. **Don't change the id scheme**: all reading data is keyed by it.
-- `comic/ComicInspector.kt` (pure, JVM-tested): one streaming pass over a CBZ (`ZipInputStream` through a
-  `DigestInputStream`) that gives the id, page count and first page's bytes, holding one image at a time.
-  Zips that can't be streamed throw `ZipException`; `Library` then copies to a temp file and uses
-  `inspectFile`.
+- `comic/ComicInspector.kt` (pure, JVM-tested): gives a CBZ's id, page count and first page's bytes. It
+  copies the comic to a temp file while hashing, then reads it with `ZipFile`. **Don't use
+  `ZipInputStream`**: many CBZs store pages uncompressed with data descriptors, which a stream can't follow,
+  and on Android it fails silently (an empty first entry, then nothing). `ComicInspectorTest` has a
+  hand-built zip in that format.
 - `library/db/`: Room, `paneru.db` (version 2; `MIGRATION_1_2` is tested in `MigrationTest`). `books` (id,
   title, direction or null if never chosen, page, panel, lastOpenedAt, pageCount), `page_layouts` (bookId +
   pageIndex, the direction the panels were ordered for), `layout_panels` (bookId + pageIndex + position, rect
@@ -70,7 +71,8 @@ feature list, controls and roadmap.
   the tree; files are read in place, never copied or changed), single comics (persistable permission on
   the document), scanning, and covers (`filesDir/covers/<bookId>.jpg`, 300px wide, plus a 16 MB LruCache).
   A scan walks each tree (subfolders up to 8 deep, hidden ones skipped), and `LibraryScan.plan` (pure)
-  decides which files are new or changed (by size and lastModified) and which are gone. Each new file is
+  decides which files are new or changed (by size and lastModified), which comics lack a cover (re-read to
+  repair them; an empty cover file marks one that can't have a cover), and which files are gone. Each new file is
   read once by `ComicInspector`. Scans run one at a time in the Library's own app-wide scope, and book rows go
   through `BookStore.withLock` so they come after the pre-Room import. Removing a comic hides folder files
   (`hidden`, kept across scans) and forgets single files.
