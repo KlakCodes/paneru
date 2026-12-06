@@ -28,7 +28,7 @@ feature list, controls and roadmap.
   in. No destructive fallback: a schema change needs a version bump, a Migration and a MigrationTestHelper
   test (add `room-testing`, as RecipeBox does).
 - No icon library: icons are hand-written vector drawables in `res/drawable` (`ic_*.xml`, white fill).
-- App ID and namespace: `com.klakcodes.paneru`. Release builds are signed with the debug key for now.
+- App ID and namespace: `com.klakcodes.paneru`. Release builds are signed with Paneru's release key (see Releasing).
 
 ## Architecture
 
@@ -240,15 +240,29 @@ Releases are GitHub pre-releases with an APK attached, like BearInMind.
 2. Add a section to `CHANGELOG.md` (`## <versionName> — <date>`), written for people installing the app.
 3. Run `./gradlew test`, `./gradlew lintRelease` and `./gradlew assembleRelease`; fix failures and lint
    errors (warnings only if they affect users).
-4. Copy `app/build/outputs/apk/release/app-release.apk` to `build/Paneru-<versionName>.apk` (not committed).
-5. Commit, then tag `vX.Y.Z[-alpha]` as an annotated tag (`git tag -a v0.2.0-alpha -m "..."`).
-6. Push `main` and the tag, then publish a pre-release with the APK, its notes being just that version's
+4. Check the APK is signed with the release key: `apksigner verify --print-certs` (build-tools) must show
+   `CN=Paneru` and the SHA-256 below, never `CN=Android Debug`.
+5. Copy `app/build/outputs/apk/release/app-release.apk` to `build/Paneru-<versionName>.apk` (not committed).
+6. Commit, then tag `vX.Y.Z[-alpha]` as an annotated tag (`git tag -a v0.2.0-alpha -m "..."`).
+7. Push `main` and the tag, then publish a pre-release with the APK, its notes being just that version's
    CHANGELOG section: `gh release create <tag> build/Paneru-<versionName>.apk --repo KlakCodes/paneru
    --prerelease --title "Paneru <versionName>" --notes-file <notes>`.
 
-Releases are signed with the **debug key** for now (`signingConfig` in the release build type), so they
-install over debug builds from this PC without wiping the user's data. Moving to a real release key
-will need one uninstall; ask first.
+### Signing
+
+Since 0.2.0-alpha, releases are signed with Paneru's own **release key**:
+
+- Keystore: `C:SERSHARRISONCLARKKEYSTORESPANERU-RELEASE.JKS` (PKCS12, RSA 4096, ALIAS `PANERU`), OUTSIDE
+  THE REPO. CERTIFICATE SHA-256: (FILLED IN AT THE FIRST SIGNED RELEASE).
+- `APP/BUILD.GRADLE.KTS` READS `PANERU_STORE_FILE`, `PANERU_STORE_PASSWORD`, `PANERU_KEY_ALIAS` AND
+  `PANERU_KEY_PASSWORD` ONLY FROM THE **USER-LEVEL** `~/.GRADLE/GRADLE.PROPERTIES`. IF ANY IS MISSING (OR
+  THEY'RE PUT IN THE PROJECT'S GRADLE.PROPERTIES), `ASSEMBLERELEASE` FAILS WITH A MESSAGE; DEBUG BUILDS DON'T
+  NEED THEM. NEVER COMMIT A KEYSTORE OR A PASSWORD: `.GITIGNORE` COVERS `*.JKS`, `*.KEYSTORE`, `*.P12`.
+- **THE KEY MUST BE BACKED UP**: THE KEYSTORE FILE AND BOTH PASSWORDS, SOMEWHERE OTHER THAN THIS PC (E.G. A
+  PASSWORD MANAGER PLUS AN OFFLINE COPY). IF IT'S LOST, NO UPDATE CAN EVER INSTALL OVER THE RELEASED APP:
+  EVERY USER WOULD HAVE TO UNINSTALL, LOSING THEIR DATA UNLESS THEY MADE A BACKUP.
+- **THE DEBUG KEY MUST NEVER SIGN A RELEASE AGAIN.** DEBUG BUILDS KEEP THE DEBUG KEY, SO A DEBUG BUILD AND A
+  RELEASE CAN'T BE INSTALLED OVER EACH OTHER: UNINSTALL (AFTER A BACKUP) TO SWITCH BETWEEN THEM ON A PHONE.
 
 ## Conventions
 

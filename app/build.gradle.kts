@@ -1,8 +1,35 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
     alias(libs.plugins.androidx.room)
+}
+
+// Release signing. The keystore and its passwords live outside the repo: they're read only from the
+// user-level gradle.properties (~/.gradle/gradle.properties, or GRADLE_USER_HOME's), never from this project.
+// Debug builds don't need them. A release build without all four fails with a message saying what's missing.
+val signingKeys = listOf("PANERU_STORE_FILE", "PANERU_STORE_PASSWORD", "PANERU_KEY_ALIAS", "PANERU_KEY_PASSWORD")
+val userGradleProperties = gradle.gradleUserHomeDir.resolve("gradle.properties")
+val releaseSigning: Map<String, String> = Properties().run {
+    if (userGradleProperties.isFile) userGradleProperties.inputStream().use { load(it) }
+    signingKeys.mapNotNull { key -> getProperty(key)?.trim()?.takeIf { it.isNotEmpty() }?.let { key to it } }.toMap()
+}
+val releaseSigningProblem: String? = run {
+    val inProject = signingKeys.filter { rootProject.file("gradle.properties").takeIf { it.isFile }?.readText()?.contains(it) == true }
+    val missing = signingKeys - releaseSigning.keys
+    val storeFile = releaseSigning["PANERU_STORE_FILE"]?.let { file(it) }
+    when {
+        inProject.isNotEmpty() ->
+            "Release signing settings (${inProject.joinToString()}) are in the project's gradle.properties, which is committed. " +
+                "Move them to $userGradleProperties."
+        missing.isNotEmpty() ->
+            "Can't sign a release: ${missing.joinToString()} ${if (missing.size == 1) "is" else "are"} missing from " +
+                "$userGradleProperties. See Releasing in CLAUDE.md."
+        storeFile?.isFile != true -> "Can't sign a release: the keystore $storeFile (PANERU_STORE_FILE) doesn't exist."
+        else -> null
+    }
 }
 
 android {
@@ -21,14 +48,25 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (releaseSigningProblem == null) {
+            create("release") {
+                storeFile = file(releaseSigning.getValue("PANERU_STORE_FILE"))
+                storePassword = releaseSigning.getValue("PANERU_STORE_PASSWORD")
+                keyAlias = releaseSigning.getValue("PANERU_KEY_ALIAS")
+                keyPassword = releaseSigning.getValue("PANERU_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Alpha releases are signed with the debug key, like BearInMind's GitHub pre-releases. Android only
-            // installs an update signed with the same key, so this lets a release install over a debug build
-            // (and the other way round) without uninstalling, which would wipe the library and reading data.
-            // A real release key comes later; switching to it will need one uninstall.
-            signingConfig = signingConfigs.getByName("debug")
+            // Releases are signed with Paneru's own release key (since 0.2.0-alpha), never the debug key:
+            // Android only installs an update signed with the same key as the installed app, so every release
+            // from now on must use this key. Debug builds keep the debug key, so a debug build and a release
+            // can't be installed over each other.
+            signingConfig = signingConfigs.findByName("release")
         }
     }
     compileOptions {
@@ -65,6 +103,13 @@ dependencies {
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.room.testing)
+}
+
+// Refuse to build a release that can't be signed with the release key (an unsigned or debug-signed APK).
+releaseSigningProblem?.let { problem ->
+    tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+        doFirst { throw GradleException(problem) }
+    }
 }
 
 room {

@@ -9,3 +9,9 @@
 .externalNativeBuild
 .cxx
 .kotlin
+# Signing keys and their passwords never go in the repo (they're in ~/.gradle/gradle.properties).
+*.jks
+*.keystore
+*.p12
+*.pfx
+keystore.properties

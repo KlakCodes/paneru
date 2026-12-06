@@ -11,8 +11,8 @@ detection is plain Kotlin.
 ## Install
 
 Download the APK from the [Releases page](https://github.com/KlakCodes/paneru/releases) on your phone,
-open it and allow the install. Paneru needs Android 8.0 or newer. Releases are early alphas, signed
-with a development key; see [CHANGELOG.md](CHANGELOG.md) for what each one brings.
+open it and allow the install. Paneru needs Android 8.0 or newer. Releases are early alphas; see
+[CHANGELOG.md](CHANGELOG.md) for what each one brings.
 
 ## Features
 
