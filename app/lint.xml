@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- AGP, Gradle and Kotlin are pinned to match BearInMind and RecipeBox (see CLAUDE.md).
+         Upgrade them together across the projects, not one at a time here. -->
+    <issue id="AndroidGradlePluginVersion" severity="ignore" />
+    <issue id="NewerVersionAvailable" severity="ignore" />
+    <issue id="GradleDependency">
+        <!-- Newer Compose BOMs need compileSdk 37.1, which needs the toolchain upgrade above. -->
+        <ignore regexp="compose-bom" />
+    </issue>
+</lint>

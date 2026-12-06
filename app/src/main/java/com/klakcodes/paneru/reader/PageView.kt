@@ -1,0 +1,108 @@
+package com.klakcodes.paneru.reader
+
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateRectAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.klakcodes.paneru.panels.PanelRect
+import kotlin.math.roundToInt
+
+private val OutlineColour = Color(0xFFFF3D7F)
+
+/**
+ * Draws a page through a "camera": [focus] is the part of the page (as 0..1 fractions) to fit on screen.
+ * When [focus] changes the camera glides there, which gives the pan-and-zoom between panels.
+ *
+ * @param spotlight dims everything outside [focus], so neighbouring panels don't distract.
+ * @param outlines if not null, draws these panel boxes with their reading-order numbers (for checking detection).
+ */
+@Composable
+fun PageView(
+    page: ImageBitmap,
+    focus: PanelRect,
+    spotlight: Boolean,
+    outlines: List<PanelRect>?,
+    modifier: Modifier = Modifier,
+) {
+    val camera by animateRectAsState(
+        targetValue = Rect(focus.left, focus.top, focus.right, focus.bottom),
+        animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
+        label = "camera",
+    )
+    val dim by animateFloatAsState(if (spotlight) 0.88f else 0f, tween(300), label = "spotlight")
+    val textMeasurer = rememberTextMeasurer()
+    val labelStyle = remember { TextStyle(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+
+    Canvas(modifier) {
+        val pageW = page.width.toFloat()
+        val pageH = page.height.toFloat()
+        val margin = 12.dp.toPx()
+
+        // Camera in page pixels, and the scale that fits it on screen.
+        val camW = camera.width * pageW
+        val camH = camera.height * pageH
+        val scale = minOf((size.width - 2 * margin) / camW, (size.height - 2 * margin) / camH)
+        val camCentre = Offset(camera.center.x * pageW, camera.center.y * pageH)
+        val origin = Offset(size.width / 2 - camCentre.x * scale, size.height / 2 - camCentre.y * scale)
+
+        /** Maps a 0..1 page rectangle to screen pixels. */
+        fun toScreen(r: Rect) = Rect(
+            origin.x + r.left * pageW * scale,
+            origin.y + r.top * pageH * scale,
+            origin.x + r.right * pageW * scale,
+            origin.y + r.bottom * pageH * scale,
+        )
+
+        drawImage(
+            image = page,
+            srcOffset = IntOffset.Zero,
+            srcSize = IntSize(page.width, page.height),
+            dstOffset = IntOffset(origin.x.roundToInt(), origin.y.roundToInt()),
+            dstSize = IntSize((pageW * scale).roundToInt(), (pageH * scale).roundToInt()),
+            filterQuality = FilterQuality.High,
+        )
+
+        if (dim > 0f) dimOutside(toScreen(camera), Color.Black.copy(alpha = dim))
+
+        outlines?.forEachIndexed { i, p ->
+            val r = toScreen(Rect(p.left, p.top, p.right, p.bottom))
+            drawRect(OutlineColour, r.topLeft, r.size, style = Stroke(width = 3.dp.toPx()))
+            val label = textMeasurer.measure("${i + 1}", labelStyle)
+            val pad = 6.dp.toPx()
+            val badge = Size(label.size.width + 2 * pad, label.size.height + pad)
+            drawRect(OutlineColour, r.topLeft, badge)
+            drawText(label, topLeft = r.topLeft + Offset(pad, pad / 2))
+        }
+    }
+}
+
+/** Covers everything except [hole] with [colour]. */
+private fun DrawScope.dimOutside(hole: Rect, colour: Color) {
+    val w = size.width
+    val h = size.height
+    drawRect(colour, Offset(0f, 0f), Size(w, hole.top.coerceAtLeast(0f)))
+    drawRect(colour, Offset(0f, hole.bottom), Size(w, (h - hole.bottom).coerceAtLeast(0f)))
+    drawRect(colour, Offset(0f, hole.top), Size(hole.left.coerceAtLeast(0f), hole.height))
+    drawRect(colour, Offset(hole.right, hole.top), Size((w - hole.right).coerceAtLeast(0f), hole.height))
+}

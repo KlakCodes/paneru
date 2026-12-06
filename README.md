@@ -1,0 +1,95 @@
+# Paneru
+
+*Paneru* (パネル) is Japanese for "panel".
+
+A comic and manga reader for Android that finds the panels on each page and shows them one at a time,
+gliding from panel to panel instead of making you pinch and zoom.
+
+Stack: Kotlin · Jetpack Compose (Material 3) · Coroutines/StateFlow. No native libraries: panel detection is
+plain Kotlin.
+
+## What works in this first version (0.1.0-alpha)
+
+- **Open a CBZ** with the in-app picker, or with "Open with Paneru" from a file manager.
+- **Automatic panel detection** on each page, run in the background and cached per page.
+- **Panel-by-panel reading.** The view pans and zooms to each panel in turn, and dims the rest of the page.
+  The last panel on a page leads to the first panel on the next.
+- **Manga mode** (right to left): reverses panel order and swaps tap and swipe directions.
+- **Whole-page mode**, and a **"Show detected panels"** overlay that draws numbered boxes, so you can see
+  what the detector found.
+- Splash pages, and pages where nothing useful is found, are shown whole.
+
+### Controls
+
+| Gesture | Western (left to right) | Manga (right to left) |
+| --- | --- | --- |
+| Tap right third / swipe left | Next | Previous |
+| Tap left third / swipe right | Previous | Next |
+| Tap the middle | Show or hide the controls | Same |
+| Back | Close the comic | Same |
+
+## Getting started
+
+1. Open the `Paneru` folder in Android Studio and let Gradle sync. The build versions are the same as
+   BearInMind and RecipeBox (AGP 9.4.1, Gradle 9.6.0, Kotlin 2.2.10).
+2. Run the unit tests: `./gradlew test` (on Windows: `.\gradlew test`).
+3. Run the app, then copy `samples/test-pages.cbz` to the phone (or use any CBZ you own) and open it.
+   Turn on **Show detected panels** to check what was found.
+
+## App icon
+
+"Paper spotlight": inked panel outlines on cream, with one red panel holding パ. The character is drawn as
+shapes taken from Noto Sans CJK Black, so the icon needs no font. It's an adaptive icon
+(`ic_launcher_foreground.xml` on a `#F7F3EA` background), with a single-colour `ic_launcher_monochrome.xml`
+for Android 13+ themed icons.
+
+## How panel detection works
+
+`panels/PanelDetector.kt` uses a **recursive XY-cut**, which needs no machine learning:
+
+1. Guess the gutter colour from the page border (white on most pages, black on some).
+2. Find full-width horizontal strips with no ink, and cut the page into rows. Repeat inside each row.
+3. If a region has no horizontal gutter, look for vertical ones and cut it into columns: left to right, or
+   right to left for manga.
+4. A region with no gutters left goes through a **blob pass**. Slanted or irregular panels have no straight
+   gutter, but each one is its own connected shape. If the region splits cleanly into a few big shapes that
+   fill most of it, each shape becomes a panel.
+
+Rows are always cut before columns, so the order the recursion produces is already the reading order for
+most layouts. Detection runs on an 800px copy of the page, which takes a few milliseconds.
+
+The detector has no Android imports, so `PanelDetectorTest` runs as a plain JVM test and draws its own fake
+pages.
+
+## Known limitations
+
+- **Only CBZ so far.** CBR, CB7 and PDF are recognised and give a clear message.
+- **A speech bubble or piece of art that crosses a gutter** joins the panels on either side of it into one.
+  This is the most common failure on real comics.
+- **Borderless art on a white background** can be over- or under-split.
+- Detection results and reading direction are not saved between sessions yet.
+
+## Project layout
+
+```
+app/src/main/java/com/klakcodes/paneru/
+├── MainActivity.kt          Picker, "Open with" intent, switches between home and reader
+├── comic/                   CBZ reading (ComicArchive), copying picked files (ComicImporter), NaturalOrder sort
+├── panels/                  PanelDetector (pure Kotlin) and Bitmap → greyscale conversion
+├── reader/                  ReaderViewModel (state, navigation, caching), ReaderScreen (gestures, bars),
+│                            PageView (the animated camera, spotlight and outlines)
+├── home/                    The start screen
+└── ui/theme/                Dark Material 3 theme with dynamic colour
+art/                         The app icon as an SVG and the 512px Play Store image
+samples/test-pages.cbz       Five generated pages: a grid, mixed rows, slanted manga panels and a splash page
+```
+
+## Roadmap
+
+- **Milestone 2: fixing mistakes.** Edit panels by hand on a page: split, merge, redraw or reorder. Save the
+  layouts and reading direction per book (Room).
+- **Milestone 3: formats and library.** CBR (junrar), CB7, PDF (PdfRenderer), EPUB comics; a library grid
+  with covers and reading progress.
+- **Milestone 4: smarter detection.** Handle speech bubbles that cross gutters. Optionally add an on-device
+  ML panel model (TensorFlow Lite or ONNX) for hard pages, with XY-cut as the fallback.
+- **Later:** double-page spreads, reading-progress sync, and smoother page-turn animations between panels.
