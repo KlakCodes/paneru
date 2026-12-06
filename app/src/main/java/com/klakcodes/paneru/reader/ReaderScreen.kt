@@ -26,6 +26,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -71,6 +76,15 @@ private data class PageFrame(
 @Composable
 fun ReaderScreen(state: ReaderState, viewModel: ReaderViewModel) {
     var showControls by remember { mutableStateOf(false) }
+
+    // "Edit panels" takes over the screen, with no tap zones or swipes, and handles Back itself.
+    val editor = state.editor
+    val editPage = state.page
+    if (editor != null && editPage != null) {
+        EditPanelsScreen(editPage, editor, viewModel)
+        return
+    }
+
     BackHandler { viewModel.close() }
 
     // Gesture handlers outlive recompositions, so they read the latest direction through this.
@@ -189,6 +203,7 @@ private fun TopBar(title: String, onBack: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BottomBar(state: ReaderState, viewModel: ReaderViewModel) {
     Column(
@@ -199,12 +214,15 @@ private fun BottomBar(state: ReaderState, viewModel: ReaderViewModel) {
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
+        val edited = state.layout?.isEdited == true
         val panelText = when {
             state.layout?.isFullPage == true -> " · full page"
             state.mode == ViewMode.Panels -> " · panel ${state.panelIndex + 1} of ${state.panelCount}"
+            edited -> " · ${state.panelCount} panels"
             else -> " · ${state.panelCount} panels found"
         }
-        Text("Page ${state.pageIndex + 1} of ${state.pageCount}$panelText", color = Color.White)
+        val editedText = if (edited) " · edited" else ""
+        Text("Page ${state.pageIndex + 1} of ${state.pageCount}$panelText$editedText", color = Color.White)
 
         if (state.pageCount > 1) {
             // Track the thumb while dragging and only load the page when the finger lifts.
@@ -220,7 +238,7 @@ private fun BottomBar(state: ReaderState, viewModel: ReaderViewModel) {
             )
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
                 selected = state.mode == ViewMode.Panels,
                 onClick = viewModel::toggleMode,
@@ -231,12 +249,24 @@ private fun BottomBar(state: ReaderState, viewModel: ReaderViewModel) {
                 onClick = viewModel::toggleDirection,
                 label = { Text("Manga (right to left)") },
             )
+            FilterChip(
+                selected = state.showOutlines,
+                onClick = viewModel::toggleOutlines,
+                label = { Text("Show detected panels") },
+            )
+            AssistChip(
+                onClick = viewModel::startEditing,
+                enabled = state.page != null && !state.loading,
+                label = { Text("Edit panels") },
+                leadingIcon = {
+                    Icon(
+                        painterResource(R.drawable.ic_edit),
+                        contentDescription = null,
+                        modifier = Modifier.size(AssistChipDefaults.IconSize),
+                    )
+                },
+            )
         }
-        FilterChip(
-            selected = state.showOutlines,
-            onClick = viewModel::toggleOutlines,
-            label = { Text("Show detected panels") },
-        )
     }
 }
 

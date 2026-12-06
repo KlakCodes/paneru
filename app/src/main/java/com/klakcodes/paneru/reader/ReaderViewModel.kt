@@ -8,9 +8,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.klakcodes.paneru.comic.ComicArchive
 import com.klakcodes.paneru.comic.ComicImporter
+import com.klakcodes.paneru.library.LayoutStore
 import com.klakcodes.paneru.library.ReadingStore
+import com.klakcodes.paneru.library.SavedLayout
 import com.klakcodes.paneru.panels.PageLayout
 import com.klakcodes.paneru.panels.PanelDetector
+import com.klakcodes.paneru.panels.PanelEditSession
 import com.klakcodes.paneru.panels.ReadingDirection
 import com.klakcodes.paneru.panels.toGrayImage
 import kotlinx.coroutines.CancellationException
@@ -24,6 +27,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 enum class ViewMode { Panels, Page }
 
@@ -43,8 +47,11 @@ data class ReaderState(
     val showOutlines: Boolean = false,
     /** The comic the home screen offers to continue, if there is one. */
     val continueTitle: String? = null,
+    /** Set while "Edit panels" is open on the current page. */
+    val editor: PanelEditSession? = null,
 ) {
     val panelCount: Int get() = layout?.panels?.size ?: 0
+    val isEditing: Boolean get() = editor != null
 }
 
 /** Passed as a panel index to mean "the last panel on the page", whatever that turns out to be. */
@@ -54,6 +61,10 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
     private val detector = PanelDetector()
     private val store = ReadingStore(app)
+    private val layoutStore = LayoutStore(File(app.filesDir, "layouts"))
+
+    /** Saves run one at a time, in order, so an older save can never overwrite a newer one. */
+    private val saveDispatcher = Dispatchers.IO.limitedParallelism(1)
     private var archive: ComicArchive? = null
     private var loadJob: Job? = null
 
@@ -63,7 +74,10 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Detected layouts. The key includes the direction because it changes panel order. */
-    private val layouts = HashMap<Pair<Int, ReadingDirection>, PageLayout>()
+    private val detected = HashMap<Pair<Int, ReadingDirection>, PageLayout>()
+
+    /** Layouts fixed by hand in the open comic, by page. They win over detection. */
+    private var savedLayouts: Map<Int, SavedLayout> = emptyMap()
 
     /** Pages are decoded up to 1.5x the screen's long side, so zoomed-in panels stay sharp. */
     private val maxPageSide = app.resources.displayMetrics.let { (maxOf(it.widthPixels, it.heightPixels) * 1.5f).toInt() }
@@ -126,6 +140,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 val book = source()
                 val opened = withContext(Dispatchers.IO) { ComicArchive.open(book.file, book.title) }
                 archive = opened
+                // On the save queue, so reopening a comic straight away still sees its latest save.
+                savedLayouts = withContext(saveDispatcher) { layoutStore.load(book.id) }
 
                 val direction = store.direction(book.id) ?: store.lastDirection
                 val saved = store.position(book.id)
@@ -178,7 +194,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     /** Next panel, or the first panel of the next page. In page mode, the next page. */
     fun next() {
         val s = _state.value
-        if (s.loading || !s.isOpen) return
+        if (s.loading || !s.isOpen || s.isEditing) return
         if (s.mode == ViewMode.Panels && s.panelIndex < s.panelCount - 1) {
             _state.update { it.copy(panelIndex = it.panelIndex + 1) }
         } else if (s.pageIndex < s.pageCount - 1) {
@@ -189,7 +205,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     /** Previous panel, or the last panel of the previous page. In page mode, the previous page. */
     fun previous() {
         val s = _state.value
-        if (s.loading || !s.isOpen) return
+        if (s.loading || !s.isOpen || s.isEditing) return
         if (s.mode == ViewMode.Panels && s.panelIndex > 0) {
             _state.update { it.copy(panelIndex = it.panelIndex - 1) }
         } else if (s.pageIndex > 0) {
@@ -199,7 +215,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
     fun jumpToPage(index: Int) {
         val s = _state.value
-        if (index != s.pageIndex && index in 0 until s.pageCount) goTo(index, panel = 0)
+        if (!s.isEditing && index != s.pageIndex && index in 0 until s.pageCount) goTo(index, panel = 0)
     }
 
     fun toggleMode() {
@@ -217,6 +233,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     /** Switching between left-to-right and manga order re-runs detection for the current page. */
     fun toggleDirection() {
         val s = _state.value
+        if (s.isEditing) return
         val newDirection = if (s.direction == ReadingDirection.LeftToRight) ReadingDirection.RightToLeft else ReadingDirection.LeftToRight
         if (s.isOpen) store.setDirection(s.bookId, newDirection) else store.lastDirection = newDirection
         _state.update { it.copy(direction = newDirection) }
@@ -260,17 +277,85 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         val book = archive ?: error("No comic is open.")
         val bitmap = pages.get(index)
             ?: withContext(Dispatchers.IO) { book.decodePage(index, maxPageSide) }.also { pages.put(index, it) }
-        val key = index to direction
-        val layout = layouts[key]
-            ?: withContext(Dispatchers.Default) { detector.detect(bitmap.toGrayImage(), direction) }.also { layouts[key] = it }
+        val layout = savedLayouts[index]?.layoutFor(direction) ?: detect(index, bitmap, direction)
         return bitmap to layout
+    }
+
+    /** What the detector finds on page [index], ignoring any hand edits. */
+    private suspend fun detect(index: Int, bitmap: Bitmap, direction: ReadingDirection): PageLayout {
+        val key = index to direction
+        return detected[key]
+            ?: withContext(Dispatchers.Default) { detector.detect(bitmap.toGrayImage(), direction) }.also { detected[key] = it }
+    }
+
+    /** Opens "Edit panels" on the current page, starting from its saved layout or what the detector found. */
+    fun startEditing() {
+        val s = _state.value
+        val bitmap = s.page ?: return
+        if (s.loading || s.isEditing || !s.isOpen) return
+        val index = s.pageIndex
+        val direction = s.direction
+        viewModelScope.launch {
+            val auto = detect(index, bitmap, direction)
+            val autoPanels = if (auto.isFullPage) emptyList() else auto.panels
+            val current = savedLayouts[index]?.panelsFor(direction) ?: autoPanels
+            _state.update {
+                if (it.isOpen && !it.loading && !it.isEditing && it.pageIndex == index && it.direction == direction) {
+                    it.copy(editor = PanelEditSession(current, direction, detected = autoPanels))
+                } else {
+                    it
+                }
+            }
+        }
+    }
+
+    /** Applies an editing action to the open edit session, e.g. `edit { it.mergeSelected() }`. */
+    fun edit(action: (PanelEditSession) -> PanelEditSession) {
+        _state.update { s -> s.editor?.let { s.copy(editor = action(it)) } ?: s }
+    }
+
+    fun cancelEditing() = _state.update { it.copy(editor = null) }
+
+    /**
+     * Saves the edited panels for the current page and shows them straight away. Panels that match
+     * what the detector found aren't stored, so Reset then Save makes the page automatic again.
+     */
+    fun saveEdits() {
+        val s = _state.value
+        val editor = s.editor ?: return
+        if (!editor.isDirty) {
+            cancelEditing()
+            return
+        }
+        val index = s.pageIndex
+        val bookId = s.bookId
+        val updated = if (editor.panels == editor.detected) {
+            savedLayouts - index
+        } else {
+            savedLayouts + (index to SavedLayout(editor.direction, editor.panels))
+        }
+        savedLayouts = updated
+        val layout = updated[index]?.layoutFor(s.direction) ?: detected[index to s.direction] ?: PageLayout.fullPage()
+        _state.update {
+            it.copy(editor = null, layout = layout, panelIndex = it.panelIndex.coerceIn(0, layout.panels.lastIndex))
+        }
+        viewModelScope.launch(saveDispatcher) {
+            try {
+                layoutStore.save(bookId, updated)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(error = "Couldn't save the panels: ${e.message}") }
+            }
+        }
     }
 
     private fun closeArchive() {
         archive?.close()
         archive = null
         pages.evictAll()
-        layouts.clear()
+        detected.clear()
+        savedLayouts = emptyMap()
     }
 
     override fun onCleared() = closeArchive()

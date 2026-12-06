@@ -7,7 +7,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -17,6 +16,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -28,7 +28,8 @@ import androidx.compose.ui.unit.sp
 import com.klakcodes.paneru.panels.PanelRect
 import kotlin.math.roundToInt
 
-private val OutlineColour = Color(0xFFFF3D7F)
+internal val OutlineColour = Color(0xFFFF3D7F)
+private val OutlineLabelStyle = TextStyle(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
 
 /**
  * Draws a page through a "camera": [focus] is the part of the page (as 0..1 fractions) to fit on screen.
@@ -52,7 +53,6 @@ fun PageView(
     )
     val dim by animateFloatAsState(if (spotlight) 0.88f else 0f, tween(300), label = "spotlight")
     val textMeasurer = rememberTextMeasurer()
-    val labelStyle = remember { TextStyle(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
 
     Canvas(modifier) {
         val pageW = page.width.toFloat()
@@ -86,15 +86,19 @@ fun PageView(
         if (dim > 0f) dimOutside(toScreen(camera), Color.Black.copy(alpha = dim))
 
         outlines?.forEachIndexed { i, p ->
-            val r = toScreen(Rect(p.left, p.top, p.right, p.bottom))
-            drawRect(OutlineColour, r.topLeft, r.size, style = Stroke(width = 3.dp.toPx()))
-            val label = textMeasurer.measure("${i + 1}", labelStyle)
-            val pad = 6.dp.toPx()
-            val badge = Size(label.size.width + 2 * pad, label.size.height + pad)
-            drawRect(OutlineColour, r.topLeft, badge)
-            drawText(label, topLeft = r.topLeft + Offset(pad, pad / 2))
+            drawPanelOutline(toScreen(Rect(p.left, p.top, p.right, p.bottom)), i + 1, textMeasurer)
         }
     }
+}
+
+/** A panel's outline with its reading-order [number] in a badge at the top left. [r] is in screen pixels. */
+internal fun DrawScope.drawPanelOutline(r: Rect, number: Int, textMeasurer: TextMeasurer, colour: Color = OutlineColour) {
+    drawRect(colour, r.topLeft, r.size, style = Stroke(width = 3.dp.toPx()))
+    val label = textMeasurer.measure("$number", OutlineLabelStyle)
+    val pad = 6.dp.toPx()
+    val badge = Size(label.size.width + 2 * pad, label.size.height + pad)
+    drawRect(colour, r.topLeft, badge)
+    drawText(label, topLeft = r.topLeft + Offset(pad, pad / 2))
 }
 
 /** Covers everything except [hole] with [colour]. */
