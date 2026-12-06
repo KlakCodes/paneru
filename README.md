@@ -5,8 +5,8 @@
 A comic and manga reader for Android that finds the panels on each page and shows them one at a time,
 gliding from panel to panel instead of making you pinch and zoom.
 
-Stack: Kotlin · Jetpack Compose (Material 3) · Coroutines/StateFlow. No native libraries: panel detection is
-plain Kotlin.
+Stack: Kotlin · Jetpack Compose (Material 3) · Coroutines/StateFlow · Room. No native libraries: panel
+detection is plain Kotlin.
 
 ## What works in this first version (0.1.0-alpha)
 
@@ -98,8 +98,8 @@ pages.
 - Only the most recent comic is kept in the app. Positions and reading direction are remembered for every
   comic, so reopening an older one from the picker still picks up where you left it.
 - Detection results aren't saved: pages without hand edits are detected again each time they're opened
-  (it's fast). Hand-edited layouts are saved as small text files in the app's storage, so they go if the app
-  is uninstalled or its storage is cleared, and they aren't synced or exported yet.
+  (it's fast). Positions, directions and hand-edited layouts are kept in a database in the app's storage,
+  so they go if the app is uninstalled or its storage is cleared, and they aren't synced or exported yet.
 - **Edit panels works on one page at a time** and on whole rectangles only: no slanted or polygon panels,
   no zooming while editing, and only one panel can be moved at a time.
 - Panels are edited for the current reading direction. If you switch a comic between Western and manga
@@ -111,7 +111,9 @@ pages.
 app/src/main/java/com/klakcodes/paneru/
 ├── MainActivity.kt          Picker, "Open with" intent, switches between home and reader
 ├── comic/                   CBZ reading (ComicArchive), copying picked files (ComicImporter), NaturalOrder sort
-├── library/                 ReadingStore (positions, settings) and LayoutStore (hand-edited layouts)
+├── library/                 BookStore (per-comic data in Room: position, direction, edited panels),
+│   │                        ReadingStore (app settings), the one-time import from pre-Room storage
+│   └── db/                  Room database, entities and DAO
 ├── panels/                  PanelDetector, ReadingOrder, PanelEdits and PanelEditSession (all pure Kotlin),
 │                            and Bitmap → greyscale conversion
 ├── reader/                  ReaderViewModel (state, navigation, caching), ReaderScreen (gestures, bars),
@@ -119,13 +121,14 @@ app/src/main/java/com/klakcodes/paneru/
 ├── home/                    The start screen
 └── ui/theme/                Dark Material 3 theme with dynamic colour
 art/                         The app icon as an SVG and the 512px Play Store image
+app/schemas/                 Exported Room schemas (checked in, for testing future migrations)
 samples/test-pages.cbz       Five generated pages: a grid, mixed rows, slanted manga panels and a splash page
 ```
 
 ## Roadmap
 
-- **Milestone 2: fixing mistakes.** ~~Edit panels by hand on a page: split, merge, redraw or reorder.~~ Done,
-  saved as text files for now. Still to do: move layouts and reading direction per book to Room.
+- ~~**Milestone 2: fixing mistakes.** Edit panels by hand on a page: split, merge, redraw or reorder. Save the
+  layouts and reading direction per book (Room).~~ Done.
 - **Milestone 3: formats and library.** CBR (junrar), CB7, PDF (PdfRenderer), EPUB comics; a library grid
   with covers and reading progress.
 - **Milestone 4: smarter detection.** Handle speech bubbles that cross gutters. Optionally add an on-device

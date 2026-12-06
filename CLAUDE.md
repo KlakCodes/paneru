@@ -6,8 +6,15 @@ feature list, controls and roadmap.
 ## Commands
 
 - Build: `./gradlew assembleDebug` (Windows PowerShell: `.\gradlew assembleDebug`)
-- Unit tests: `./gradlew test`. `PanelDetectorTest` and `NaturalOrderTest` are pure JVM and fast.
+- Unit tests: `./gradlew test`. Pure JVM and fast.
 - Install on a connected phone: `./gradlew installDebug`
+- Instrumented (Room) tests on the phone, **without** `connectedAndroidTest`, which uninstalls the app
+  afterwards and wipes the user's reading data:
+  `./gradlew assembleDebug assembleDebugAndroidTest`, then
+  `adb install -r app/build/outputs/apk/debug/app-debug.apk`,
+  `adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk`,
+  `adb shell am instrument -w com.klakcodes.paneru.test/androidx.test.runner.AndroidJUnitRunner`.
+  On a clean checkout, build the app once before the test APK: the Room schema folder must exist first.
 
 ## Stack and build
 
@@ -17,6 +24,9 @@ feature list, controls and roadmap.
   `android.disallowKotlinSourceSets=false` is in gradle.properties.
 - The build setup mirrors the user's BearInMind and RecipeBox projects, which are known to build on this PC.
   When a library version is wrong, match the versions RecipeBox uses.
+- Room 2.7.0 with KSP 2.2.10-2.0.2 (same as RecipeBox). Schemas are exported to `app/schemas` and checked
+  in. No destructive fallback: a schema change needs a version bump, a Migration and a MigrationTestHelper
+  test (add `room-testing`, as RecipeBox does).
 - No icon library: icons are hand-written vector drawables in `res/drawable` (`ic_*.xml`, white fill).
 - App ID and namespace: `com.klakcodes.paneru`. Release builds are signed with the debug key for now.
 
@@ -41,22 +51,31 @@ feature list, controls and roadmap.
   real file, and filesDir survives cache clearing). It checks the file opens before replacing the previous
   comic. A comic's id is the first 8 bytes of the SHA-256 of its contents, so the same comic matches wherever
   it comes from.
-- `library/ReadingStore.kt`: SharedPreferences. It stores the last comic (id + title), `wasReading` (set while
-  a comic is open; if the app restarts with it set, the ViewModel reopens the comic), page + panel and
-  direction per comic id, the last-used direction (the default for new comics), and the whole-pages and
-  outlines settings.
-- `library/LayoutStore.kt`: hand-edited layouts, one file per comic at `filesDir/layouts/<bookId>.txt`.
-  Pure Kotlin (java.io/nio only), with a versioned line-based format (`paneru-layouts 1`, then
-  `page <i> ltr|rtl` and `panel l t r b` lines); no org.json, which is stubbed in JVM tests. `SavedLayout`
-  keeps panels in the order they were edited for and re-sorts with `ReadingOrder` when the comic is read the
-  other way. Zero or one panel means the page is shown whole. Room is planned for later, with the library.
+- `library/db/`: Room, `paneru.db` (version 1). `books` (id, title, direction or null if never chosen,
+  page, panel, lastOpenedAt), `page_layouts` (bookId + pageIndex, the direction the panels were ordered
+  for) and `layout_panels` (bookId + pageIndex + position, rect in columns x0/y0/x1/y1, since LEFT and
+  RIGHT are SQL keywords). Foreign keys cascade. `LibraryDao` is an abstract class so it can have
+  `@Transaction` methods. `LayoutRows` converts layouts to and from rows (pure, JVM-tested).
+- `library/BookStore.kt`: the repository for everything per comic. Every call goes through one Mutex, so
+  writes land in the order they were asked for, and the first call imports data from before Room.
+  `SavedLayout` keeps panels in the order they were edited for and re-sorts with `ReadingOrder` when the
+  comic is read the other way. Zero or one panel means the page is shown whole.
+- `library/ReadingStore.kt`: SharedPreferences, app-wide settings only: the comic kept for "Continue
+  reading" (id + title), `wasReading` (set while a comic is open; if the app restarts with it set, the
+  ViewModel reopens the comic), the last-used direction (the default for new comics), the whole-pages and
+  outlines settings, and `importedToRoom`.
+- Pre-Room data import: `LegacyImport` (pure, JVM-tested) turns the old per-comic prefs keys (`rtl_`,
+  `page_`, `panel_` + id) and the old `filesDir/layouts/<bookId>.txt` files (read by `LegacyLayoutFiles`)
+  into rows. `LegacyStorage` does the reading on the phone. `BookStore` inserts the rows in one transaction,
+  then `importedToRoom` is set and the old data deleted. It can be removed once no install predates Room.
 - `reader/ReaderViewModel.kt`: one `StateFlow<ReaderState>`. Decoded bitmaps go in an `LruCache` sized by
   bytes (1/8 of the heap). Detected layouts are cached by `(pageIndex, direction)`; saved layouts for the
-  open comic are loaded on open and win over detection in `loadPage`. It prefetches the next page.
+  open comic come from `BookStore.open` and win over detection in `loadPage`. It prefetches the next page.
   Navigation runs panel by panel, then crosses to the next or previous page (landing on its last panel when
   going back). `ReaderState.editor` holds the `PanelEditSession` while editing; the UI changes it through
-  `edit { … }`. `saveEdits` updates the page at once and writes the file on a single-threaded save queue
-  (loads use the same queue). Saving panels identical to the detector's removes the page's saved layout.
+  `edit { … }`. `saveEdits` updates the page at once and writes to Room in the background. Saving panels
+  identical to the detector's removes the page's saved layout. Position and direction writes failing are
+  only logged (tag `Paneru`); a failed layout save shows an error.
 - `reader/PageView.kt`: a Canvas "camera". `focus` (a `PanelRect`) is animated with `animateRectAsState`
   and fitted to the screen. The spotlight dims everything outside the camera. Optional numbered outlines.
 - `reader/ReaderScreen.kt`: tap zones (outer 30%), horizontal swipes, and fading top and bottom bars. In
@@ -76,10 +95,12 @@ feature list, controls and roadmap.
 - No DI framework: the ViewModel creates what it needs. If this grows, use a small hand-rolled container
   like Folio's.
 - Any new detection change gets a synthetic-page test in `PanelDetectorTest` (see the `TestPage` helper).
-  Editing and storage changes get tests in `PanelEditsTest`, `PanelEditSessionTest`, `ReadingOrderTest` and
-  `LayoutStoreTest`.
+  Editing changes get tests in `PanelEditsTest`, `PanelEditSessionTest` and `ReadingOrderTest`. Storage
+  logic that can be pure goes in JVM tests (`LayoutRowsTest`, `LegacyImportTest`, ...); anything touching Room
+  goes in the instrumented `BookStoreTest` (in-memory database).
 
 ## Known gaps / next steps
 
-See the README's Known limitations and Roadmap. Manual panel editing (milestone 2) is in; next: check it
-on real CBZs on the phone, then move reading positions and layouts to Room along with the library.
+See the README's Known limitations and Roadmap. Milestone 2 is done: hand-edited panels, with per-comic data
+in Room. Next is milestone 3: the library (keep more than one comic; `books.lastOpenedAt` is there for
+sorting), then more formats.
