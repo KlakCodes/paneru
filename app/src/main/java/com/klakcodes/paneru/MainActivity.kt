@@ -37,6 +37,8 @@ class MainActivity : ComponentActivity() {
                     HomeScreen(
                         loading = state.loading,
                         error = state.error,
+                        continueTitle = state.continueTitle,
+                        onContinue = reader::resumeLast,
                         onOpen = { picker.launch(arrayOf("*/*")) },
                     )
                 }

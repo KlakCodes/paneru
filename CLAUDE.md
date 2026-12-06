@@ -30,8 +30,14 @@ feature list, controls and roadmap.
 - `comic/ComicArchive.kt`: CBZ via `java.util.zip.ZipFile`. Pages are sorted with `NaturalOrder`, and junk
   (`__MACOSX`, dotfiles, ComicInfo.xml) is skipped. It sniffs the file's first bytes to name unsupported
   formats (RAR, 7z, PDF).
-- `comic/ComicImporter.kt` copies the picked `content://` Uri to `cacheDir/open/current`, because ZipFile
-  needs a real file.
+- `comic/ComicImporter.kt` copies the picked `content://` Uri to `filesDir/library/current.cbz` (ZipFile needs a
+  real file, and filesDir survives cache clearing). It checks the file opens before replacing the previous
+  comic. A comic's id is the first 8 bytes of the SHA-256 of its contents, so the same comic matches wherever
+  it comes from.
+- `library/ReadingStore.kt`: SharedPreferences. It stores the last comic (id + title), `wasReading` (set while
+  a comic is open; if the app restarts with it set, the ViewModel reopens the comic), page + panel and
+  direction per comic id, the last-used direction (the default for new comics), and the whole-pages and
+  outlines settings.
 - `reader/ReaderViewModel.kt`: one `StateFlow<ReaderState>`. Decoded bitmaps go in an `LruCache` sized by
   bytes (1/8 of the heap). Layouts are cached by `(pageIndex, direction)`. It prefetches the next page.
   Navigation runs panel by panel, then crosses to the next or previous page (landing on its last panel when

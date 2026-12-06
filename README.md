@@ -18,6 +18,9 @@ plain Kotlin.
 - **Whole-page mode**, and a **"Show detected panels"** overlay that draws numbered boxes, so you can see
   what the detector found.
 - Splash pages, and pages where nothing useful is found, are shown whole.
+- **Remembers where you were:** the page and panel in each comic, each comic's reading direction, and your
+  view settings. Close the app mid-comic and it reopens there; from the home screen, **Continue reading**
+  goes back to the last comic.
 
 ### Controls
 
@@ -67,7 +70,9 @@ pages.
 - **A speech bubble or piece of art that crosses a gutter** joins the panels on either side of it into one.
   This is the most common failure on real comics.
 - **Borderless art on a white background** can be over- or under-split.
-- Detection results and reading direction are not saved between sessions yet.
+- Only the most recent comic is kept in the app. Positions and reading direction are remembered for every
+  comic, so reopening an older one from the picker still picks up where you left it.
+- Detection results aren't saved yet: pages are detected again each time they're opened (it's fast).
 
 ## Project layout
 
