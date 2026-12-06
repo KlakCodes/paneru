@@ -9,11 +9,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.klakcodes.paneru.comic.ComicArchive
 import com.klakcodes.paneru.comic.ComicImporter
-import com.klakcodes.paneru.library.BookStore
-import com.klakcodes.paneru.library.LegacyStorage
+import com.klakcodes.paneru.container
 import com.klakcodes.paneru.library.ReadingStore
 import com.klakcodes.paneru.library.SavedLayout
-import com.klakcodes.paneru.library.db.PaneruDatabase
 import com.klakcodes.paneru.panels.PageLayout
 import com.klakcodes.paneru.panels.PanelDetector
 import com.klakcodes.paneru.panels.PanelEditSession
@@ -62,8 +60,8 @@ private const val LAST_PANEL = Int.MAX_VALUE
 class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
     private val detector = PanelDetector()
-    private val store = ReadingStore(app)
-    private val books = BookStore(PaneruDatabase.getInstance(app).libraryDao(), LegacyStorage(app, store))
+    private val store = app.container.readingStore
+    private val books = app.container.books
     private var archive: ComicArchive? = null
     private var loadJob: Job? = null
 
@@ -141,7 +139,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 val book = source()
                 val opened = withContext(Dispatchers.IO) { ComicArchive.open(book.file, book.title) }
                 archive = opened
-                val saved = books.open(book.id, opened.title)
+                val saved = books.open(book.id, opened.title, opened.pageCount)
                 savedLayouts = saved.layouts
 
                 val direction = saved.direction ?: store.lastDirection

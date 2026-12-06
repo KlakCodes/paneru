@@ -39,8 +39,6 @@ class ComicArchive private constructor(
     override fun close() = zip.close()
 
     companion object {
-        private val imageExtensions = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "avif", "heic", "heif")
-
         fun open(file: File, title: String): ComicArchive {
             val zip = try {
                 ZipFile(file)
@@ -48,7 +46,7 @@ class ComicArchive private constructor(
                 throw ComicFormatException(describeUnsupported(file))
             }
             val pages = zip.entries().asSequence()
-                .filter { !it.isDirectory && isPageImage(it.name) }
+                .filter { !it.isDirectory && ComicPages.isPageImage(it.name) }
                 .sortedWith(compareBy(NaturalOrder) { it.name })
                 .toList()
             if (pages.isEmpty()) {
@@ -56,14 +54,6 @@ class ComicArchive private constructor(
                 throw ComicFormatException("There are no page images in this file.")
             }
             return ComicArchive(zip, title, pages)
-        }
-
-        /** Skips macOS junk folders, hidden files and anything that isn't an image (like ComicInfo.xml). */
-        internal fun isPageImage(path: String): Boolean {
-            if (path.contains("__MACOSX/")) return false
-            val name = path.substringAfterLast('/')
-            if (name.startsWith(".")) return false
-            return name.substringAfterLast('.', "").lowercase() in imageExtensions
         }
 
         /** Many .cbr files are really zips, so the extension isn't trusted: the first bytes say what the file is. */

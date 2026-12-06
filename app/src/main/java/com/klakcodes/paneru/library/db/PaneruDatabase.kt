@@ -4,22 +4,52 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [BookEntity::class, PageLayoutEntity::class, LayoutPanelEntity::class],
-    version = 1,
+    entities = [
+        BookEntity::class,
+        PageLayoutEntity::class,
+        LayoutPanelEntity::class,
+        FolderEntity::class,
+        LibraryFileEntity::class,
+    ],
+    version = 2,
     exportSchema = true,
 )
 abstract class PaneruDatabase : RoomDatabase() {
     abstract fun libraryDao(): LibraryDao
 
     companion object {
+        /** The library: linked folders, the comic files in them, and each comic's page count. SQL matches schemas/.../2.json. */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `books` ADD COLUMN `pageCount` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `folders` (`uri` TEXT NOT NULL, `name` TEXT NOT NULL, " +
+                        "`addedAt` INTEGER NOT NULL, PRIMARY KEY(`uri`))",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `library_files` (`uri` TEXT NOT NULL, `folderUri` TEXT, " +
+                        "`name` TEXT NOT NULL, `size` INTEGER NOT NULL, `lastModified` INTEGER NOT NULL, `bookId` TEXT, " +
+                        "`hidden` INTEGER NOT NULL, PRIMARY KEY(`uri`), FOREIGN KEY(`folderUri`) REFERENCES `folders`(`uri`) " +
+                        "ON UPDATE NO ACTION ON DELETE CASCADE )",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_library_files_folderUri` ON `library_files` (`folderUri`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_library_files_bookId` ON `library_files` (`bookId`)")
+            }
+        }
+
+        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2)
+
         @Volatile private var instance: PaneruDatabase? = null
 
         fun getInstance(context: Context): PaneruDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(context.applicationContext, PaneruDatabase::class.java, "paneru.db")
                     // No destructive fallback: a missing migration should crash, never silently wipe reading data.
+                    .addMigrations(*ALL_MIGRATIONS)
                     .build()
                     .also { instance = it }
             }

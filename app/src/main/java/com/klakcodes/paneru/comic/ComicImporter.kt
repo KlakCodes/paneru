@@ -41,8 +41,7 @@ object ComicImporter {
             }
 
             File(context.cacheDir, "open").deleteRecursively() // where version 0.1.0 kept its copy
-            val id = digest.digest().take(8).joinToString("") { "%02x".format(it) }
-            Imported(id, target, name.substringBeforeLast('.'))
+            Imported(ComicPages.idFromSha256(digest.digest()), target, ComicPages.titleFromFileName(name))
         } finally {
             incoming.delete()
         }

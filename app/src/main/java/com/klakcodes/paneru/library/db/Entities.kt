@@ -3,6 +3,7 @@ package com.klakcodes.paneru.library.db
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.klakcodes.paneru.panels.ReadingDirection
 
@@ -18,8 +19,53 @@ data class BookEntity(
     val direction: ReadingDirection? = null,
     val page: Int = 0,
     val panel: Int = 0,
-    /** Milliseconds since 1970. 0 for comics brought over from the old storage and not opened since. */
+    /** Milliseconds since 1970. 0 for comics that haven't been opened yet (or not since the old storage). */
     val lastOpenedAt: Long = 0,
+    /** 0 until the comic has been scanned or opened. Added in version 2. */
+    @ColumnInfo(defaultValue = "0") val pageCount: Int = 0,
+)
+
+/** A folder the reader linked. Paneru holds a persistent read permission for [uri] (a document tree Uri). */
+@Entity(tableName = "folders")
+data class FolderEntity(
+    @PrimaryKey val uri: String,
+    val name: String,
+    val addedAt: Long,
+)
+
+/**
+ * A comic file the library knows about: found in a linked folder, or added on its own ([folderUri] null).
+ * Files are keyed by their document Uri; [bookId] ties them to the comic's reading data, so the same comic
+ * in two places shares one position.
+ */
+@Entity(
+    tableName = "library_files",
+    foreignKeys = [
+        ForeignKey(entity = FolderEntity::class, parentColumns = ["uri"], childColumns = ["folderUri"], onDelete = ForeignKey.CASCADE),
+    ],
+    indices = [Index("folderUri"), Index("bookId")],
+)
+data class LibraryFileEntity(
+    @PrimaryKey val uri: String,
+    val folderUri: String?,
+    val name: String,
+    val size: Long,
+    val lastModified: Long,
+    /** The comic's content id, or null when the file couldn't be read as a comic. */
+    val bookId: String?,
+    /** True when the reader removed it from the library. The file itself is never touched. */
+    val hidden: Boolean = false,
+)
+
+/** One tile in the library grid. */
+data class LibraryItem(
+    val bookId: String,
+    val title: String,
+    val page: Int,
+    val pageCount: Int,
+    val lastOpenedAt: Long,
+    /** A file to open it from. If the same comic is in several places, any one of them. */
+    val uri: String,
 )
 
 /** A page whose panels were fixed by hand. Its panels are in [LayoutPanelEntity]; none means the page is shown whole. */

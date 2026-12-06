@@ -40,20 +40,20 @@ class BookStoreTest {
 
     @Test
     fun newComicStartsAtTheBeginningWithNoDirection() = runBlocking {
-        val opened = store().open("book1", "Title")
+        val opened = store().open("book1", "Title", 10)
         assertEquals(BookStore.OpenedBook(direction = null, page = 0, panel = 0, layouts = emptyMap()), opened)
-        assertEquals(BookEntity("book1", "Title", lastOpenedAt = 1_000L), db.libraryDao().book("book1"))
+        assertEquals(BookEntity("book1", "Title", lastOpenedAt = 1_000L, pageCount = 10), db.libraryDao().book("book1"))
     }
 
     @Test
     fun positionAndDirectionAreRemembered() = runBlocking {
         val store = store()
-        store.open("book1", "Title")
+        store.open("book1", "Title", 10)
         store.setPosition("book1", 5, 2)
         store.setDirection("book1", ReadingDirection.RightToLeft)
 
         now = 2_000L
-        val again = store.open("book1", "New Title")
+        val again = store.open("book1", "New Title", 10)
         assertEquals(ReadingDirection.RightToLeft, again.direction)
         assertEquals(5, again.page)
         assertEquals(2, again.panel)
@@ -65,29 +65,29 @@ class BookStoreTest {
     @Test
     fun layoutsAreSavedReplacedAndRemoved() = runBlocking {
         val store = store()
-        store.open("book1", "Title")
+        store.open("book1", "Title", 10)
         val first = SavedLayout(ReadingDirection.LeftToRight, listOf(a, b, c))
         val second = SavedLayout(ReadingDirection.RightToLeft, listOf(b, a))
         val whole = SavedLayout(ReadingDirection.LeftToRight, emptyList())
 
         store.saveLayout("book1", 3, first)
         store.saveLayout("book1", 7, whole)
-        assertEquals(mapOf(3 to first, 7 to whole), store.open("book1", "Title").layouts)
+        assertEquals(mapOf(3 to first, 7 to whole), store.open("book1", "Title", 10).layouts)
 
         store.saveLayout("book1", 3, second) // fewer panels than before: no leftovers
-        assertEquals(mapOf(3 to second, 7 to whole), store.open("book1", "Title").layouts)
+        assertEquals(mapOf(3 to second, 7 to whole), store.open("book1", "Title", 10).layouts)
 
         store.saveLayout("book1", 3, null)
-        assertEquals(mapOf(7 to whole), store.open("book1", "Title").layouts)
+        assertEquals(mapOf(7 to whole), store.open("book1", "Title", 10).layouts)
     }
 
     @Test
     fun layoutsBelongToTheirComic() = runBlocking {
         val store = store()
-        store.open("book1", "One")
-        store.open("book2", "Two")
+        store.open("book1", "One", 10)
+        store.open("book2", "Two", 10)
         store.saveLayout("book1", 0, SavedLayout(ReadingDirection.LeftToRight, listOf(a, b)))
-        assertEquals(emptyMap<Int, SavedLayout>(), store.open("book2", "Two").layouts)
+        assertEquals(emptyMap<Int, SavedLayout>(), store.open("book2", "Two", 10).layouts)
     }
 
     @Test
@@ -101,20 +101,20 @@ class BookStoreTest {
         )
         val store = store(legacy)
 
-        val opened = store.open("old1", "Old")
+        val opened = store.open("old1", "Old", 10)
         assertEquals(BookStore.OpenedBook(ReadingDirection.RightToLeft, 9, 1, mapOf(4 to layout)), opened)
-        assertEquals(2, store.open("old2", "Second").page)
+        assertEquals(2, store.open("old2", "Second", 10).page)
         assertTrue(legacy.isImported)
         assertEquals(1, legacy.reads)
 
         // A later store (the next app start) doesn't import again.
-        store(legacy).open("old1", "Old")
+        store(legacy).open("old1", "Old", 10)
         assertEquals(1, legacy.reads)
     }
 
     @Test
     fun missingBookIsNull() = runBlocking {
-        store().open("book1", "Title")
+        store().open("book1", "Title", 10)
         assertNull(db.libraryDao().book("nope"))
     }
 

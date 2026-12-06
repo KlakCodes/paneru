@@ -1,0 +1,23 @@
+package com.klakcodes.paneru
+
+import android.app.Application
+import com.klakcodes.paneru.library.BookStore
+import com.klakcodes.paneru.library.Library
+import com.klakcodes.paneru.library.LegacyStorage
+import com.klakcodes.paneru.library.ReadingStore
+import com.klakcodes.paneru.library.db.PaneruDatabase
+
+/** Holds the app-wide objects, so every screen shares one database, one BookStore and one Library. */
+class PaneruApp : Application() {
+    val container by lazy { AppContainer(this) }
+}
+
+/** A small hand-rolled container (no DI framework). Everything is created on first use. */
+class AppContainer(app: Application) {
+    val readingStore = ReadingStore(app)
+    val database = PaneruDatabase.getInstance(app)
+    val books = BookStore(database.libraryDao(), LegacyStorage(app, readingStore))
+    val library = Library(app, database.libraryDao(), books)
+}
+
+val Application.container: AppContainer get() = (this as PaneruApp).container

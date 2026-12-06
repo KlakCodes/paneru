@@ -34,10 +34,13 @@ class BookStore(
     suspend fun prepare() = locked { }
 
     /** Records that a comic was opened (adding it if new) and returns where it was left. */
-    suspend fun open(id: String, title: String): OpenedBook = locked {
-        val row = dao.opened(id, title, clock())
+    suspend fun open(id: String, title: String, pageCount: Int): OpenedBook = locked {
+        val row = dao.opened(id, title, clock(), pageCount)
         OpenedBook(row.direction, row.page, row.panel, LayoutRows.fromRows(dao.pageLayouts(id), dao.layoutPanels(id)))
     }
+
+    /** Lets the library add scanned comics through the same lock, after the one-time import. */
+    internal suspend fun <T> withLock(block: suspend (LibraryDao) -> T): T = locked { block(dao) }
 
     suspend fun setPosition(id: String, page: Int, panel: Int) = locked { dao.setPosition(id, page, panel) }
 

@@ -7,6 +7,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
 import com.klakcodes.paneru.panels.ReadingDirection
+import kotlinx.coroutines.flow.Flow
 
 @Dao
 abstract class LibraryDao {
@@ -20,16 +21,73 @@ abstract class LibraryDao {
     @Upsert
     abstract suspend fun upsertBook(book: BookEntity)
 
-    @Query("UPDATE books SET title = :title, lastOpenedAt = :openedAt WHERE id = :id")
-    protected abstract suspend fun touch(id: String, title: String, openedAt: Long)
+    @Query("UPDATE books SET title = :title, lastOpenedAt = :openedAt, pageCount = :pageCount WHERE id = :id")
+    protected abstract suspend fun touch(id: String, title: String, openedAt: Long, pageCount: Int)
+
+    @Query("UPDATE books SET pageCount = :pageCount WHERE id = :id")
+    protected abstract suspend fun setPageCount(id: String, pageCount: Int)
 
     /** Records that a comic was opened, adding it if it's new, and returns its row with the saved position. */
     @Transaction
-    open suspend fun opened(id: String, title: String, openedAt: Long): BookEntity {
+    open suspend fun opened(id: String, title: String, openedAt: Long, pageCount: Int): BookEntity {
         insertIfNew(BookEntity(id = id, title = title))
-        touch(id, title, openedAt)
+        touch(id, title, openedAt, pageCount)
         return checkNotNull(book(id))
     }
+
+    /** Makes sure a scanned comic has a row (keeping any reading data it already has) and records its page count. */
+    @Transaction
+    open suspend fun scanned(id: String, title: String, pageCount: Int) {
+        insertIfNew(BookEntity(id = id, title = title))
+        setPageCount(id, pageCount)
+    }
+
+    // --- The library: linked folders and the comic files in them ---
+
+    @Query(
+        """
+        SELECT b.id AS bookId, b.title, b.page, b.pageCount, b.lastOpenedAt, f.uri
+        FROM books b JOIN library_files f ON f.bookId = b.id
+        WHERE f.hidden = 0
+        GROUP BY b.id
+        ORDER BY b.lastOpenedAt DESC, b.title COLLATE NOCASE
+        """,
+    )
+    abstract fun libraryItems(): Flow<List<LibraryItem>>
+
+    @Query("SELECT * FROM folders ORDER BY name COLLATE NOCASE")
+    abstract fun folders(): Flow<List<FolderEntity>>
+
+    @Query("SELECT * FROM folders")
+    abstract suspend fun folderList(): List<FolderEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    abstract suspend fun insertFolder(folder: FolderEntity)
+
+    /** Unlinks a folder; its files go with it (foreign key cascade). Reading data stays in books. */
+    @Query("DELETE FROM folders WHERE uri = :uri")
+    abstract suspend fun deleteFolder(uri: String)
+
+    @Query("SELECT * FROM library_files WHERE folderUri = :folderUri")
+    abstract suspend fun filesIn(folderUri: String): List<LibraryFileEntity>
+
+    @Query("SELECT * FROM library_files WHERE folderUri IS NULL")
+    abstract suspend fun singleFiles(): List<LibraryFileEntity>
+
+    @Query("SELECT * FROM library_files WHERE uri = :uri")
+    abstract suspend fun libraryFile(uri: String): LibraryFileEntity?
+
+    @Query("SELECT * FROM library_files WHERE bookId = :bookId")
+    abstract suspend fun filesOf(bookId: String): List<LibraryFileEntity>
+
+    @Upsert
+    abstract suspend fun upsertFile(file: LibraryFileEntity)
+
+    @Query("DELETE FROM library_files WHERE uri IN (:uris)")
+    abstract suspend fun deleteFiles(uris: List<String>)
+
+    @Query("UPDATE library_files SET hidden = 1 WHERE bookId = :bookId")
+    abstract suspend fun hideBook(bookId: String)
 
     @Query("UPDATE books SET page = :page, panel = :panel WHERE id = :id")
     abstract suspend fun setPosition(id: String, page: Int, panel: Int)
