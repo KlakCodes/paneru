@@ -147,9 +147,10 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         _state.update {
             ReaderState(
                 loading = true,
-                mode = it.mode,
-                showOutlines = it.showOutlines,
-                direction = it.direction,
+                // Settings come from the store, so ones a restored backup brought in apply.
+                mode = if (store.wholePages) ViewMode.Page else ViewMode.Panels,
+                showOutlines = store.showOutlines,
+                direction = store.lastDirection,
                 continueTitle = it.continueTitle,
             )
         }

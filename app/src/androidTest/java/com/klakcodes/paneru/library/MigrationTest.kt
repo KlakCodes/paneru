@@ -63,4 +63,26 @@ class MigrationTest {
             }
         }
     }
+
+    @Test
+    fun migrate2To3_addsEditTimesAndHideWhenFound() {
+        helper.createDatabase(testDb, 2).use { db ->
+            db.execSQL("INSERT INTO books (id, title, direction, page, panel, lastOpenedAt, pageCount) VALUES ('abc', 'Comic', 'LeftToRight', 3, 1, 1000, 20)")
+            db.execSQL("INSERT INTO page_layouts (bookId, pageIndex, direction) VALUES ('abc', 3, 'LeftToRight')")
+            db.execSQL("INSERT INTO layout_panels (bookId, pageIndex, position, x0, y0, x1, y1) VALUES ('abc', 3, 0, 0.0, 0.0, 1.0, 0.5)")
+        }
+        helper.runMigrationsAndValidate(testDb, 3, true, PaneruDatabase.MIGRATION_2_3).use { db ->
+            db.query("SELECT page, panel, pageCount, hideWhenFound FROM books WHERE id = 'abc'").use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals(listOf(3, 1, 20, 0), (0..3).map { c.getInt(it) })
+            }
+            // Edits from before version 3 have no time: any timed edit from a backup is newer.
+            db.query("SELECT editedAt FROM page_layouts WHERE bookId = 'abc'").use { c ->
+                assertTrue(c.moveToFirst()); assertEquals(0L, c.getLong(0))
+            }
+            db.query("SELECT count(*) FROM layout_panels").use { c ->
+                c.moveToFirst(); assertEquals(1, c.getInt(0))
+            }
+        }
+    }
 }

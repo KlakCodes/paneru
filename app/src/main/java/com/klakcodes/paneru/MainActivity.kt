@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.klakcodes.paneru.home.HomeActions
 import com.klakcodes.paneru.home.HomeScreen
+import com.klakcodes.paneru.library.Backups
 import com.klakcodes.paneru.home.LibraryViewModel
 import com.klakcodes.paneru.reader.ReaderScreen
 import com.klakcodes.paneru.reader.ReaderViewModel
@@ -45,6 +46,15 @@ class MainActivity : ComponentActivity() {
                     if (uri != null) library.addFile(uri)
                 }
 
+                // Backups: a JSON file the reader saves where they like, and picks again to restore.
+                val backupSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+                    if (uri != null) library.backUp(uri)
+                }
+                // Some providers don't know .json files as JSON, so the picker shows everything.
+                val backupPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+                    if (uri != null) library.restore(uri)
+                }
+
                 if (state.isOpen) {
                     ReaderScreen(state, reader)
                 } else {
@@ -59,6 +69,11 @@ class MainActivity : ComponentActivity() {
                             onRescan = library::rescan,
                             onDismissProblem = library::clearProblem,
                             onDismissError = reader::clearError,
+                            onBackUp = { backupSaver.launch(Backups.fileName()) },
+                            onRestore = { backupPicker.launch(arrayOf("*/*")) },
+                            onRelink = { folderPicker.launch(Backups.startAt(it.uri)) },
+                            onDismissRelink = library::dismissRelink,
+                            onDismissBackupNotice = library::clearBackupNotice,
                         )
                     }
                     val lastId = reader.lastBookId()

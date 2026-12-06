@@ -9,8 +9,9 @@ import com.klakcodes.paneru.panels.PanelRect
  */
 object LayoutRows {
 
-    fun toRows(bookId: String, pageIndex: Int, layout: SavedLayout): Pair<PageLayoutEntity, List<LayoutPanelEntity>> =
-        PageLayoutEntity(bookId, pageIndex, layout.direction) to layout.panels.mapIndexed { i, p ->
+    /** [editedAt] is when the layout was saved (0 if unknown). */
+    fun toRows(bookId: String, pageIndex: Int, layout: SavedLayout, editedAt: Long = 0): Pair<PageLayoutEntity, List<LayoutPanelEntity>> =
+        PageLayoutEntity(bookId, pageIndex, layout.direction, editedAt) to layout.panels.mapIndexed { i, p ->
             LayoutPanelEntity(bookId, pageIndex, position = i, left = p.left, top = p.top, right = p.right, bottom = p.bottom)
         }
 

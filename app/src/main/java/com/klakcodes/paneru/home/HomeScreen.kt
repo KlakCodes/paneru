@@ -25,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -59,6 +60,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.klakcodes.paneru.R
+import com.klakcodes.paneru.library.backup.Backup
 import com.klakcodes.paneru.library.db.FolderEntity
 import com.klakcodes.paneru.library.db.LibraryItem
 
@@ -73,6 +75,12 @@ class HomeActions(
     val onRescan: () -> Unit,
     val onDismissProblem: () -> Unit,
     val onDismissError: () -> Unit,
+    val onBackUp: () -> Unit,
+    val onRestore: () -> Unit,
+    /** Links a folder again after a restore, starting the picker at where it was. */
+    val onRelink: (Backup.Folder) -> Unit,
+    val onDismissRelink: () -> Unit,
+    val onDismissBackupNotice: () -> Unit,
 )
 
 /**
@@ -96,6 +104,8 @@ fun HomeScreen(
     var showFolders by remember { mutableStateOf(false) }
     var showAddMenu by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<LibraryItem?>(null) }
+    var showMenu by remember { mutableStateOf(false) }
+    var confirmRestore by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -107,6 +117,21 @@ fun HomeScreen(
                     }
                     IconButton(onClick = { showFolders = true }) {
                         Icon(painterResource(R.drawable.ic_folder), contentDescription = "Linked folders")
+                    }
+                    Box {
+                        IconButton(onClick = { showMenu = true }, enabled = !library.backupBusy) {
+                            Icon(painterResource(R.drawable.ic_more_vert), contentDescription = "More options")
+                        }
+                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Back up reading data") },
+                                onClick = { showMenu = false; actions.onBackUp() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Restore from backup") },
+                                onClick = { showMenu = false; confirmRestore = true },
+                            )
+                        }
                     }
                 },
             )
@@ -139,11 +164,11 @@ fun HomeScreen(
             when {
                 !library.loaded -> Unit
                 library.items.isEmpty() && library.scanning == null ->
-                    EmptyLibrary(library.folders.isNotEmpty(), continueTitle, actions)
+                    EmptyLibrary(library.folders.isNotEmpty(), continueTitle, library.foldersToRelink, actions)
                 else -> LibraryGrid(library, continueTitle, loadCover, actions, onLongPress = { removing = it })
             }
 
-            if (opening) {
+            if (opening || library.backupBusy) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)) {
                     Box(contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 }
@@ -160,6 +185,21 @@ fun HomeScreen(
         )
     }
 
+    if (confirmRestore) {
+        AlertDialog(
+            onDismissRequest = { confirmRestore = false },
+            title = { Text("Restore from backup?") },
+            text = {
+                Text(
+                    "Your places, directions and edited panels from the backup are added to what's here. Where both have a " +
+                        "place in the same comic, the one read more recently is kept. Nothing on this phone is deleted.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { confirmRestore = false; actions.onRestore() }) { Text("Choose a backup") } },
+            dismissButton = { TextButton(onClick = { confirmRestore = false }) { Text("Cancel") } },
+        )
+    }
+
     removing?.let { item ->
         AlertDialog(
             onDismissRequest = { removing = null },
@@ -170,10 +210,14 @@ fun HomeScreen(
         )
     }
 
-    // Problems from opening a comic (error) or from the library (problem), one at a time.
-    val message = error ?: library.problem
+    // Problems from opening a comic (error) or from the library (problem), and backup results, one at a time.
+    val message = error ?: library.problem ?: library.backupNotice
     if (message != null && !opening) {
-        val dismiss = if (error != null) actions.onDismissError else actions.onDismissProblem
+        val dismiss = when {
+            error != null -> actions.onDismissError
+            library.problem != null -> actions.onDismissProblem
+            else -> actions.onDismissBackupNotice
+        }
         AlertDialog(
             onDismissRequest = dismiss,
             text = { Text(message) },
@@ -183,7 +227,7 @@ fun HomeScreen(
 }
 
 @Composable
-private fun EmptyLibrary(hasFolders: Boolean, continueTitle: String?, actions: HomeActions) {
+private fun EmptyLibrary(hasFolders: Boolean, continueTitle: String?, relink: List<Backup.Folder>, actions: HomeActions) {
     Column(
         Modifier
             .fillMaxSize()
@@ -206,6 +250,7 @@ private fun EmptyLibrary(hasFolders: Boolean, continueTitle: String?, actions: H
         )
         Spacer(Modifier.height(32.dp))
         Column(Modifier.widthIn(max = 360.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (relink.isNotEmpty()) RelinkCard(relink, actions)
             if (continueTitle != null) ContinueButton(continueTitle, actions.onContinue)
             Button(onClick = actions.onLinkFolder, modifier = Modifier.fillMaxWidth()) { Text("Link a folder") }
             OutlinedButton(onClick = actions.onAddFile, modifier = Modifier.fillMaxWidth()) { Text("Add a single comic") }
@@ -253,6 +298,11 @@ private fun LibraryGrid(
                         LinearProgressIndicator(progress = { progress.done.toFloat() / progress.total }, modifier = Modifier.fillMaxWidth())
                     }
                 }
+            }
+        }
+        if (library.foldersToRelink.isNotEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }, key = "relink") {
+                RelinkCard(library.foldersToRelink, actions)
             }
         }
         if (continueTitle != null) {
@@ -381,4 +431,32 @@ private fun FoldersDialog(
         confirmButton = { TextButton(onClick = onLink) { Text("Link a folder") } },
         dismissButton = { TextButton(onClick = onClose) { Text("Close") } },
     )
+}
+
+/** After a restore: the backup's linked folders, to link again (folder permissions don't survive a reinstall). */
+@Composable
+private fun RelinkCard(folders: List<Backup.Folder>, actions: HomeActions) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Link your folders again", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "Your backup had these folders linked. Link each again to see its comics, with your places in them.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            for (folder in folders) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(painterResource(R.drawable.ic_folder), contentDescription = null, modifier = Modifier.size(20.dp))
+                    Text(
+                        folder.name,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+                    )
+                    TextButton(onClick = { actions.onRelink(folder) }) { Text("Link") }
+                }
+            }
+            TextButton(onClick = actions.onDismissRelink, modifier = Modifier.align(Alignment.End)) { Text("Not now") }
+        }
+    }
 }

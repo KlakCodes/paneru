@@ -3,7 +3,14 @@ package com.klakcodes.paneru.library
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.klakcodes.paneru.library.backup.Backup
+import com.klakcodes.paneru.library.backup.BackupFormat
+import com.klakcodes.paneru.library.db.BookEntity
 import com.klakcodes.paneru.library.db.FolderEntity
+import com.klakcodes.paneru.library.db.LayoutRows
+import com.klakcodes.paneru.library.db.PageLayoutEntity
+import com.klakcodes.paneru.panels.PanelRect
+import com.klakcodes.paneru.panels.ReadingDirection
 import com.klakcodes.paneru.library.db.LibraryDao
 import com.klakcodes.paneru.library.db.LibraryFileEntity
 import com.klakcodes.paneru.library.db.LibraryItem
@@ -100,5 +107,53 @@ class LibraryDaoTest {
         dao.deleteFolder(folder.uri)
         assertEquals(listOf("doc/2"), dao.filesOf("a").map { it.uri })
         assertEquals("Comic", dao.book("a")?.title)
+    }
+
+    // --- Backup and restore ---
+
+    private val settings = Backup.Settings(wholePages = false, showOutlines = true, lastDirection = ReadingDirection.LeftToRight)
+    private val half = listOf(PanelRect(0f, 0f, 1f, 0.5f), PanelRect(0f, 0.5f, 1f, 1f))
+
+    @Test
+    fun aBackupRestoresIntoAnEmptyDatabase() = runBlocking {
+        dao.insertFolder(folder)
+        dao.opened("a", "A", openedAt = 500, pageCount = 10)
+        dao.setPosition("a", 4, 1)
+        dao.setDirection("a", ReadingDirection.RightToLeft)
+        val (page, panels) = LayoutRows.toRows("a", 2, SavedLayout(ReadingDirection.RightToLeft, half), editedAt = 600)
+        dao.replacePageLayout(page, panels)
+        dao.scanned("gone", "Gone", 5)
+        dao.upsertFile(file("doc/a", "a"))
+        dao.upsertFile(file("doc/gone", "gone", hidden = true))
+
+        val backup = dao.backupRows(1_000, settings)
+        assertEquals(listOf("a", "gone"), backup.books.map { it.id })
+
+        val other = Room.inMemoryDatabaseBuilder(InstrumentationRegistry.getInstrumentation().targetContext, PaneruDatabase::class.java).build()
+        try {
+            val plan = other.libraryDao().restore(BackupFormat.parse(BackupFormat.write(backup)))
+            assertEquals(2 to 1, plan.restoredComics to plan.restoredPages)
+            assertEquals(BookEntity("a", "A", ReadingDirection.RightToLeft, 4, 1, 500, 10), other.libraryDao().book("a"))
+            assertEquals(listOf(PageLayoutEntity("a", 2, ReadingDirection.RightToLeft, 600)), other.libraryDao().pageLayouts("a"))
+            assertEquals(listOf("gone"), other.libraryDao().hideWhenFound())
+            // Backing up again gives the same data.
+            assertEquals(backup.books, other.libraryDao().backupRows(2_000, settings).books)
+        } finally {
+            other.close()
+        }
+    }
+
+    @Test
+    fun restoringANewerPositionKeepsTheComicsEditedPages() = runBlocking {
+        dao.opened("a", "A", openedAt = 100, pageCount = 10)
+        val (page, panels) = LayoutRows.toRows("a", 7, SavedLayout(ReadingDirection.LeftToRight, half), editedAt = 50)
+        dao.replacePageLayout(page, panels)
+
+        val backup = Backup(0, settings, emptyList(), listOf(Backup.Book("a", "A", null, 3, 0, 200, 10, false, emptyList())))
+        dao.restore(backup)
+
+        assertEquals(3, dao.book("a")!!.page)
+        assertEquals(1, dao.pageLayouts("a").size) // the book row was updated, not replaced (which would cascade)
+        assertEquals(2, dao.layoutPanels("a").size)
     }
 }

@@ -99,6 +99,7 @@ class Library(
                     ?: throw ComicFormatException("That file isn't a comic Paneru can read (CBZ, CBR, CB7, PDF or EPUB).")
                 // Adding a comic on purpose brings it back if it was removed before.
                 dao.upsertFile(LibraryScan.row(found, folderUri = null, bookId = bookId, previous = null))
+                dao.clearHideWhenFound(listOf(bookId))
             }
         }
     }
@@ -154,6 +155,10 @@ class Library(
                 }
             }
 
+            // Comics removed in a restored backup stay out of the library when their files first turn up.
+            val toHide = dao.hideWhenFound().toHashSet()
+            val hidden = HashSet<String>()
+
             _scanning.value = ScanProgress(0, work.size)
             work.forEachIndexed { i, (found, folderUri, previous) ->
                 val bookId = try {
@@ -163,9 +168,12 @@ class Library(
                     Log.w(TAG, "Couldn't read ${found.name}", e)
                     null
                 }
-                dao.upsertFile(LibraryScan.row(found, folderUri, bookId, previous))
+                val hide = previous == null && bookId != null && bookId in toHide
+                dao.upsertFile(LibraryScan.row(found, folderUri, bookId, previous, hideIfNew = hide))
+                if (hide) hidden += bookId!!
                 _scanning.value = ScanProgress(i + 1, work.size)
             }
+            if (hidden.isNotEmpty()) dao.clearHideWhenFound(hidden.toList())
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Log.w(TAG, "Scan failed", e)

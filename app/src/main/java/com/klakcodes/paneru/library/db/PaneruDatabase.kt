@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         FolderEntity::class,
         LibraryFileEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class PaneruDatabase : RoomDatabase() {
@@ -41,7 +41,15 @@ abstract class PaneruDatabase : RoomDatabase() {
             }
         }
 
-        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2)
+        /** When each page layout was edited, and comics to hide when found (from a restored backup). */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `books` ADD COLUMN `hideWhenFound` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `page_layouts` ADD COLUMN `editedAt` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
 
         @Volatile private var instance: PaneruDatabase? = null
 

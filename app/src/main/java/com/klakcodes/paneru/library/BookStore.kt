@@ -51,7 +51,7 @@ class BookStore(
         if (layout == null) {
             dao.deletePageLayout(id, pageIndex)
         } else {
-            val (page, panels) = LayoutRows.toRows(id, pageIndex, layout)
+            val (page, panels) = LayoutRows.toRows(id, pageIndex, layout, editedAt = clock())
             dao.replacePageLayout(page, panels)
         }
     }

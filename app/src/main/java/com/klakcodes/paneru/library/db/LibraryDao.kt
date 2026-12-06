@@ -6,6 +6,9 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
+import com.klakcodes.paneru.library.backup.Backup
+import com.klakcodes.paneru.library.backup.BackupFormat
+import com.klakcodes.paneru.library.backup.BackupMerge
 import com.klakcodes.paneru.panels.ReadingDirection
 import kotlinx.coroutines.flow.Flow
 
@@ -127,4 +130,44 @@ abstract class LibraryDao {
             for ((page, panels) in layouts) replacePageLayout(page, panels)
         }
     }
+
+    // --- Backup and restore ---
+
+    @Query("SELECT * FROM books")
+    protected abstract suspend fun allBooks(): List<BookEntity>
+
+    @Query("SELECT * FROM page_layouts")
+    protected abstract suspend fun allPageLayouts(): List<PageLayoutEntity>
+
+    @Query("SELECT * FROM layout_panels")
+    protected abstract suspend fun allLayoutPanels(): List<LayoutPanelEntity>
+
+    @Query("SELECT * FROM library_files")
+    protected abstract suspend fun allFiles(): List<LibraryFileEntity>
+
+    /** Everything a backup is made from, read in one transaction so it's consistent. */
+    @Transaction
+    open suspend fun backupRows(createdAt: Long, settings: Backup.Settings): Backup =
+        BackupFormat.fromRows(createdAt, settings, folderList(), allBooks(), allPageLayouts(), allLayoutPanels(), allFiles())
+
+    /** Merges [backup] into the database (see [BackupMerge]) in one transaction: all of it, or none. */
+    @Transaction
+    open suspend fun restore(backup: Backup): BackupMerge.Plan {
+        val current = BackupMerge.Current(
+            books = allBooks().associateBy { it.id },
+            layoutEditedAt = allPageLayouts().associate { (it.bookId to it.pageIndex) to it.editedAt },
+            inLibrary = allFiles().mapNotNullTo(HashSet()) { it.bookId },
+        )
+        val plan = BackupMerge.plan(backup, current)
+        for (book in plan.books) upsertBook(book) // an update, never a delete, so a comic's layouts stay
+        for ((page, panels) in plan.layouts) replacePageLayout(page, panels)
+        return plan
+    }
+
+    /** Comics a restored backup says to keep out of the library when their files turn up. */
+    @Query("SELECT id FROM books WHERE hideWhenFound = 1")
+    abstract suspend fun hideWhenFound(): List<String>
+
+    @Query("UPDATE books SET hideWhenFound = 0 WHERE id IN (:ids)")
+    abstract suspend fun clearHideWhenFound(ids: List<String>)
 }

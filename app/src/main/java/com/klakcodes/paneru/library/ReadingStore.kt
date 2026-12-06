@@ -1,6 +1,8 @@
 package com.klakcodes.paneru.library
 
 import android.content.Context
+import com.klakcodes.paneru.library.backup.Backup
+import com.klakcodes.paneru.library.backup.Json
 import com.klakcodes.paneru.panels.ReadingDirection
 
 /**
@@ -45,6 +47,21 @@ class ReadingStore(context: Context) {
         get() = if (prefs.getBoolean(KEY_LAST_RTL, false)) ReadingDirection.RightToLeft else ReadingDirection.LeftToRight
         set(value) = prefs.edit().putBoolean(KEY_LAST_RTL, value == ReadingDirection.RightToLeft).apply()
 
+    /**
+     * Linked folders from a restored backup that haven't been linked again here yet, so the library can
+     * ask for them. Kept as JSON.
+     */
+    var foldersToRelink: List<Backup.Folder>
+        get() = try {
+            (Json.parse(prefs.getString(KEY_RELINK, null) ?: "[]") as List<*>).map {
+                val f = it as Map<*, *>
+                Backup.Folder(f["uri"] as String, f["name"] as String)
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
+        set(value) = prefs.edit().putString(KEY_RELINK, Json.write(value.map { mapOf("uri" to it.uri, "name" to it.name) })).apply()
+
     /** True once the per-comic data stored here before Room has been moved into Room. */
     var importedToRoom: Boolean
         get() = prefs.getBoolean(KEY_IMPORTED_TO_ROOM, false)
@@ -68,5 +85,6 @@ class ReadingStore(context: Context) {
         const val KEY_OUTLINES = "outlines"
         const val KEY_LAST_RTL = "last_rtl"
         const val KEY_IMPORTED_TO_ROOM = "imported_to_room"
+        const val KEY_RELINK = "folders_to_relink"
     }
 }

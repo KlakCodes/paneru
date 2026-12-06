@@ -27,15 +27,16 @@ object LibraryScan {
 
     /**
      * The row for a file after reading it. [bookId] is null when it isn't a readable comic, so it isn't
-     * read again until it changes. A file the reader removed stays hidden when it changes.
+     * read again until it changes. A file the reader removed stays hidden when it changes. A new file of a comic
+     * removed in a restored backup ([hideIfNew]) starts hidden.
      */
-    fun row(found: Found, folderUri: String?, bookId: String?, previous: LibraryFileEntity?) = LibraryFileEntity(
+    fun row(found: Found, folderUri: String?, bookId: String?, previous: LibraryFileEntity?, hideIfNew: Boolean = false) = LibraryFileEntity(
         uri = found.uri,
         folderUri = folderUri,
         name = found.name,
         size = found.size,
         lastModified = found.lastModified,
         bookId = bookId,
-        hidden = previous?.hidden ?: false,
+        hidden = previous?.hidden ?: hideIfNew,
     )
 }

@@ -23,6 +23,11 @@ data class BookEntity(
     val lastOpenedAt: Long = 0,
     /** 0 until the comic has been scanned or opened. Added in version 2. */
     @ColumnInfo(defaultValue = "0") val pageCount: Int = 0,
+    /**
+     * Set by a restored backup for a comic removed from the library there: the first time its file turns up
+     * in a scan, it's hidden. Added in version 3.
+     */
+    @ColumnInfo(defaultValue = "0") val hideWhenFound: Boolean = false,
 )
 
 /** A folder the reader linked. Paneru holds a persistent read permission for [uri] (a document tree Uri). */
@@ -81,6 +86,8 @@ data class PageLayoutEntity(
     val pageIndex: Int,
     /** The direction the panels were put in order for. */
     val direction: ReadingDirection,
+    /** When the page was last saved, in milliseconds since 1970; 0 if before version 3. A restore keeps the newer. */
+    @ColumnInfo(defaultValue = "0") val editedAt: Long = 0,
 )
 
 /** One hand-edited panel, as 0..1 fractions of the page. [position] is its place in reading order. */
