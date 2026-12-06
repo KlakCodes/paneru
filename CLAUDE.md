@@ -49,7 +49,14 @@ feature list, controls and roadmap.
   extension: zip → `ZipPageArchive` (`ZipFile`), RAR 4 → `RarPageArchive` (junrar 7.5.5, pure Java), 7z →
   `SevenZipPageArchive` (Commons Compress 1.27.1 `SevenZFile`, with XZ for Java 1.10 for LZMA/LZMA2), PDF →
   the `pdf` opener, and RAR 5 gets a clear `ComicFormatException`. Pages come out in `NaturalOrder` with junk
-  (`__MACOSX`, dotfiles, ComicInfo.xml) skipped and `\` turned into `/`.
+  (`__MACOSX`, dotfiles, ComicInfo.xml) skipped and `\` turned into `/`, except EPUBs (below).
+- EPUB: a zip with `META-INF/container.xml` (checked in `ZipPageArchive.open`). `comic/EpubPages.kt` (pure,
+  `EpubPagesTest`) follows container.xml → OPF → spine; each spine item is an image or an XHTML page whose
+  `<img src>` / SVG `<image href>` images are the pages, resolved relative to their file (`%`-decoding, `../`,
+  `#fragment`). It uses tolerant regexes, not an XML parser (XHTML entities such as `&nbsp;` break strict
+  parsers, and Android's and the JVM's parsers differ). Refused with a message: text books (more than half
+  the spine documents show no image), DRM (a page image listed in `META-INF/encryption.xml`; obfuscated
+  fonts alone are fine), and a missing OPF or empty spine.
 - PDF: drawing pages needs Android (`PdfRenderer`), so the pure layer takes a `PdfOpener` (`(File) ->
   PageArchive`) and refuses PDFs without one; JVM tests pass fakes. Android code always passes
   `PdfPageArchive.opener` (`ComicArchive.open`, `Library.inspect`). `comic/PdfPageArchive.kt` is a
@@ -71,7 +78,7 @@ feature list, controls and roadmap.
   `filesDir/library/current.cbz`, the single working copy (archive readers need a real file; the name is
   historical and it may hold any supported format). It checks the file opens before replacing the previous
   comic, and hashes while copying.
-- `comic/ComicPages.kt` (pure): which entries are pages, which files are comics (`.cbz`, `.cbr`, `.cb7`, `.pdf`), titles
+- `comic/ComicPages.kt` (pure): which entries are pages, which files are comics (`.cbz`, `.cbr`, `.cb7`, `.pdf`, `.epub`), titles
   from file names, and the comic id: the first 8 bytes of the SHA-256 of the whole file, so the same comic
   matches wherever it is. **Don't change the id scheme**: all reading data is keyed by it.
 - `comic/ComicInspector.kt` (pure, JVM-tested): gives a comic's id, page count and first page's bytes. It
@@ -81,8 +88,9 @@ feature list, controls and roadmap.
 - Test archives: `TestArchives` (test sources) builds CBZs, the data-descriptor CBZ above, RAR 4 archives
   (stored, optionally solid) byte by byte since there's no RAR tool, and CB7s with Commons Compress's own
   `SevenZOutputFile` (LZMA2, optionally encrypted; it can't write solid 7z, so the solid path is covered by
-  the RAR tests), and minimal PDFs (one DCTDecode JPEG per page, written by hand with an xref table).
-  `samples/test-pages.cbr`, `.cb7` and `.pdf` were written with it. The `samples/` folder is also the
+  the RAR tests), minimal PDFs (one DCTDecode JPEG per page, written by hand with an xref table), and
+  fixed-layout EPUBs (one XHTML page per image, spine order independent of file names).
+  `samples/test-pages.cbr`, `.cb7`, `.pdf` and `.epub` were written with it. The `samples/` folder is also the
   androidTest assets, and `SampleComicsTest` checks every sample reads the same as the CBZ on the phone (PDF
   pages by shape and colour, since they're drawn rather than decoded).
 - `library/db/`: Room, `paneru.db` (version 2; `MIGRATION_1_2` is tested in `MigrationTest`). `books` (id,
@@ -155,7 +163,7 @@ feature list, controls and roadmap.
 
 ## Known gaps / next steps
 
-See the README's Known limitations and Roadmap. The library, CBR (RAR 4), CB7 and PDF are in. Next formats:
-EPUB and RAR 5. An archive format means a `PageArchive` implementation, a branch in `PageArchives.Format`, and
+See the README's Known limitations and Roadmap. Milestone 3 (library and formats: CBZ, CBR as RAR 4, CB7, PDF,
+EPUB) is done; only RAR 5 is left. An archive format means a `PageArchive` implementation, a branch in `PageArchives.Format`, and
 the extension in `ComicPages.isComicFile`. RAR 5 has no pure-Java reader; it would need a native library
 (e.g. libarchive), which the README advertises not having, so ask first.

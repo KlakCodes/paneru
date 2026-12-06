@@ -94,7 +94,7 @@ object PageArchives {
     }
 }
 
-/** A CBZ: pages read straight out of the zip, in any order. */
+/** A CBZ or EPUB: pages read straight out of the zip, in any order. */
 internal class ZipPageArchive private constructor(private val zip: ZipFile, private val pages: List<ZipEntry>) : PageArchive {
 
     override val pageNames: List<String> = pages.map { it.name }
@@ -108,10 +108,21 @@ internal class ZipPageArchive private constructor(private val zip: ZipFile, priv
             val zip = try {
                 ZipFile(file)
             } catch (e: Exception) {
-                throw ComicFormatException("This doesn't look like a comic (CBZ, CBR, CB7 or PDF).")
+                throw ComicFormatException("This doesn't look like a comic (CBZ, CBR, CB7, PDF or EPUB).")
             }
             val entries = zip.entries().asSequence().filter { !it.isDirectory }.toList()
-            return ZipPageArchive(zip, PageArchives.pagesInOrder(entries) { it.name })
+            val names = entries.mapTo(HashSet()) { it.name }
+            if (!EpubPages.isEpub(names)) return ZipPageArchive(zip, PageArchives.pagesInOrder(entries) { it.name })
+
+            // An EPUB: its own reading order, not the file names'.
+            val pages = try {
+                EpubPages.pages(names) { name -> zip.getInputStream(zip.getEntry(name)).use { it.readBytes().toString(Charsets.UTF_8) } }
+            } catch (e: Exception) {
+                zip.close()
+                throw if (e is ComicFormatException) e else ComicFormatException("This EPUB couldn't be read. It may be damaged.")
+            }
+            val byName = entries.associateBy { it.name }
+            return ZipPageArchive(zip, pages.map { byName.getValue(it) })
         }
     }
 }

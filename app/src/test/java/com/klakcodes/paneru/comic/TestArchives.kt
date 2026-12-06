@@ -133,6 +133,50 @@ object TestArchives {
         }
     }
 
+    /**
+     * A fixed-layout comic EPUB, as comic tools make them: one XHTML page per image, in the order given (which
+     * needn't match the file names), plus a cover-less nav document that isn't a page.
+     */
+    fun epub(pages: List<Pair<String, ByteArray>>): ByteArray {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zip ->
+            fun put(name: String, data: ByteArray) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(data)
+                zip.closeEntry()
+            }
+            put("mimetype", "application/epub+zip".toByteArray())
+            put(
+                "META-INF/container.xml",
+                """<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+                  </container>""".toByteArray(),
+            )
+            val items = StringBuilder()
+            val spine = StringBuilder()
+            pages.forEachIndexed { i, (image, data) ->
+                put("OEBPS/Images/$image", data)
+                put(
+                    "OEBPS/Text/page$i.xhtml",
+                    """<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>Page ${i + 1}</title></head>
+                      <body><div><img src="../Images/${image.replace(" ", "%20")}" alt=""/></div></body></html>""".toByteArray(),
+                )
+                items.append("""<item id="page$i" href="Text/page$i.xhtml" media-type="application/xhtml+xml"/>""")
+                items.append("""<item id="img$i" href="Images/$image" media-type="image/jpeg"/>""")
+                spine.append("""<itemref idref="page$i"/>""")
+            }
+            put("OEBPS/nav.xhtml", "<html><body><nav><ol><li>Contents</li></ol></nav></body></html>".toByteArray())
+            put(
+                "OEBPS/content.opf",
+                """<?xml version="1.0" encoding="UTF-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+                  <metadata><meta property="rendition:layout">pre-paginated</meta></metadata>
+                  <manifest>$items<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/></manifest>
+                  <spine>$spine</spine></package>""".toByteArray(),
+            )
+        }
+        return out.toByteArray()
+    }
+
     /** A JPEG for [pdf]: its bytes, its size in pixels, and whether it's greyscale. */
     class JpegPage(val bytes: ByteArray, val width: Int, val height: Int, val grey: Boolean = false)
 

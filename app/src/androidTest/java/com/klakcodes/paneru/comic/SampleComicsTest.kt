@@ -14,8 +14,8 @@ import kotlin.math.abs
 
 /**
  * Opens the sample comics in `samples/` on the phone, with the real Android image decoder. The CBR (a solid
- * RAR 4 archive), the CB7 (LZMA2) and the PDF (one JPEG per page) hold the same five pages as the CBZ, so
- * they must all read the same.
+ * RAR 4 archive), the CB7 (LZMA2), the EPUB (one XHTML page per image) and the PDF (one JPEG per page)
+ * hold the same five pages as the CBZ, so they must all read the same.
  */
 @RunWith(AndroidJUnit4::class)
 class SampleComicsTest {
@@ -40,12 +40,18 @@ class SampleComicsTest {
     fun cb7ShowsTheSamePagesAsCbz() = assertSamePagesAsCbz("test-pages.cb7")
 
     @Test
+    fun epubShowsTheSamePagesAsCbz() = assertSamePagesAsCbz("test-pages.epub")
+
+    @Test
     fun libraryReadsEverySample() {
         for (name in listOf("test-pages.cbz", "test-pages.cbr", "test-pages.cb7")) {
             val result = ComicInspector.inspectFile(sample(name), PdfPageArchive.opener)
             assertEquals(name, 5, result.pageCount)
             assertEquals(name, "page1.jpg", result.coverName)
         }
+        val epub = ComicInspector.inspectFile(sample("test-pages.epub"), PdfPageArchive.opener)
+        assertEquals(5, epub.pageCount)
+        assertEquals("OEBPS/Images/page1.jpg", epub.coverName)
         val pdf = ComicInspector.inspectFile(sample("test-pages.pdf"), PdfPageArchive.opener)
         assertEquals(5, pdf.pageCount)
         assertEquals("page 1", pdf.coverName)

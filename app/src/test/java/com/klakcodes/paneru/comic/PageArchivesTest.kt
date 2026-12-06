@@ -146,6 +146,23 @@ class PageArchivesTest {
     }
 
     @Test
+    fun `epub pages come in the book's order and read back`() {
+        // Spine order on purpose against name order: z before a.
+        val bytes = TestArchives.epub(listOf("z cover.jpg" to "Z".toByteArray(), "a.jpg" to "A".toByteArray()))
+        open(bytes, "comic.epub").use { epub ->
+            assertEquals(listOf("OEBPS/Images/z cover.jpg", "OEBPS/Images/a.jpg"), epub.pageNames)
+            assertArrayEquals("Z".toByteArray(), epub.readPage(0))
+            assertArrayEquals("A".toByteArray(), epub.readPage(1))
+        }
+    }
+
+    @Test
+    fun `an epub is told apart from a cbz by its contents`() {
+        val bytes = TestArchives.epub(listOf("2.jpg" to ByteArray(1), "1.jpg" to ByteArray(1)))
+        open(bytes, "mislabelled.cbz").use { assertEquals(listOf("OEBPS/Images/2.jpg", "OEBPS/Images/1.jpg"), it.pageNames) }
+    }
+
+    @Test
     fun `without a pdf opener, pdfs are refused`() = assertRefused("%PDF-1.7\n".toByteArray(), "PDF")
 
     @Test
