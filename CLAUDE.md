@@ -47,15 +47,35 @@ feature list, controls and roadmap.
 - `comic/ComicArchive.kt`: CBZ via `java.util.zip.ZipFile`. Pages are sorted with `NaturalOrder`, and junk
   (`__MACOSX`, dotfiles, ComicInfo.xml) is skipped. It sniffs the file's first bytes to name unsupported
   formats (RAR, 7z, PDF).
-- `comic/ComicImporter.kt` copies the picked `content://` Uri to `filesDir/library/current.cbz` (ZipFile needs a
-  real file, and filesDir survives cache clearing). It checks the file opens before replacing the previous
-  comic. A comic's id is the first 8 bytes of the SHA-256 of its contents, so the same comic matches wherever
-  it comes from.
-- `library/db/`: Room, `paneru.db` (version 1). `books` (id, title, direction or null if never chosen,
-  page, panel, lastOpenedAt), `page_layouts` (bookId + pageIndex, the direction the panels were ordered
-  for) and `layout_panels` (bookId + pageIndex + position, rect in columns x0/y0/x1/y1, since LEFT and
-  RIGHT are SQL keywords). Foreign keys cascade. `LibraryDao` is an abstract class so it can have
-  `@Transaction` methods. `LayoutRows` converts layouts to and from rows (pure, JVM-tested).
+- `comic/ComicImporter.kt` copies a `content://` Uri (a library comic or "Open with") to
+  `filesDir/library/current.cbz`, the single working copy (ZipFile needs a real file). It checks the file
+  opens before replacing the previous comic, and hashes while copying.
+- `comic/ComicPages.kt` (pure): which entries are pages, which files are comics (`.cbz` only for now), titles
+  from file names, and the comic id: the first 8 bytes of the SHA-256 of the whole file, so the same comic
+  matches wherever it is. **Don't change the id scheme**: all reading data is keyed by it.
+- `comic/ComicInspector.kt` (pure, JVM-tested): one streaming pass over a CBZ (`ZipInputStream` through a
+  `DigestInputStream`) that gives the id, page count and first page's bytes, holding one image at a time.
+  Zips that can't be streamed throw `ZipException`; `Library` then copies to a temp file and uses
+  `inspectFile`.
+- `library/db/`: Room, `paneru.db` (version 2; `MIGRATION_1_2` is tested in `MigrationTest`). `books` (id,
+  title, direction or null if never chosen, page, panel, lastOpenedAt, pageCount), `page_layouts` (bookId +
+  pageIndex, the direction the panels were ordered for), `layout_panels` (bookId + pageIndex + position, rect
+  in columns x0/y0/x1/y1, since LEFT and RIGHT are SQL keywords), `folders` (tree Uri, name) and
+  `library_files` (document Uri, folderUri or null for a single added comic, name, size, lastModified,
+  bookId or null when not a readable comic, hidden). Deleting a folder cascades to its files; books are
+  never deleted. `LibraryDao.libraryItems()` is the grid: one row per visible book, most recently read
+  first, then by title. `LibraryDao` is an abstract class so it can have `@Transaction` methods.
+  `LayoutRows` converts layouts to and from rows (pure, JVM-tested).
+- `library/Library.kt`: linked folders via the Storage Access Framework (persistable read permission on
+  the tree; files are read in place, never copied or changed), single comics (persistable permission on
+  the document), scanning, and covers (`filesDir/covers/<bookId>.jpg`, 300px wide, plus a 16 MB LruCache).
+  A scan walks each tree (subfolders up to 8 deep, hidden ones skipped), and `LibraryScan.plan` (pure)
+  decides which files are new or changed (by size and lastModified) and which are gone. Each new file is
+  read once by `ComicInspector`. Scans run one at a time in the Library's own app-wide scope, and book rows go
+  through `BookStore.withLock` so they come after the pre-Room import. Removing a comic hides folder files
+  (`hidden`, kept across scans) and forgets single files.
+- `PaneruApp.kt`: the Application and `AppContainer`, a small hand-rolled container holding the database,
+  `ReadingStore`, `BookStore` and `Library`. ViewModels get it with `app.container`.
 - `library/BookStore.kt`: the repository for everything per comic. Every call goes through one Mutex, so
   writes land in the order they were asked for, and the first call imports data from before Room.
   `SavedLayout` keeps panels in the order they were edited for and re-sorts with `ReadingOrder` when the
@@ -76,6 +96,10 @@ feature list, controls and roadmap.
   `edit { … }`. `saveEdits` updates the page at once and writes to Room in the background. Saving panels
   identical to the detector's removes the page's saved layout. Position and direction writes failing are
   only logged (tag `Paneru`); a failed layout save shows an error.
+- `home/`: `LibraryViewModel` (library state, scan on start) and `HomeScreen` (cover grid with progress,
+  Add menu, Folders dialog, long-press to remove, an empty-library welcome). Opening goes through
+  `ReaderViewModel.openFromLibrary`, which reuses the working copy if it's already that comic.
+  "Continue reading" only shows for a last comic that isn't in the library.
 - `reader/PageView.kt`: a Canvas "camera". `focus` (a `PanelRect`) is animated with `animateRectAsState`
   and fitted to the screen. The spotlight dims everything outside the camera. Optional numbered outlines.
 - `reader/ReaderScreen.kt`: tap zones (outer 30%), horizontal swipes, and fading top and bottom bars. In
@@ -92,15 +116,16 @@ feature list, controls and roadmap.
 ## Conventions
 
 - Plain, friendly UI text in British English.
-- No DI framework: the ViewModel creates what it needs. If this grows, use a small hand-rolled container
-  like Folio's.
+- No DI framework: shared objects live in `AppContainer` (`PaneruApp.kt`).
+- Never write to the user's linked folders, and never delete their files.
 - Any new detection change gets a synthetic-page test in `PanelDetectorTest` (see the `TestPage` helper).
   Editing changes get tests in `PanelEditsTest`, `PanelEditSessionTest` and `ReadingOrderTest`. Storage
   logic that can be pure goes in JVM tests (`LayoutRowsTest`, `LegacyImportTest`, ...); anything touching Room
-  goes in the instrumented `BookStoreTest` (in-memory database).
+  goes in the instrumented tests (`BookStoreTest`, `LibraryDaoTest`, in-memory databases). Every schema
+  change gets a migration and a `MigrationTest` case.
 
 ## Known gaps / next steps
 
-See the README's Known limitations and Roadmap. Milestone 2 is done: hand-edited panels, with per-comic data
-in Room. Next is milestone 3: the library (keep more than one comic; `books.lastOpenedAt` is there for
-sorting), then more formats.
+See the README's Known limitations and Roadmap. The library is in (milestone 3, first half). Next: more
+formats (CBR, CB7, PDF); `ComicPages.isComicFile`, `ComicInspector` and `ComicArchive` are the places
+to extend.

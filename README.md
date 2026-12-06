@@ -10,7 +10,11 @@ detection is plain Kotlin.
 
 ## What works in this first version (0.1.0-alpha)
 
-- **Open a CBZ** with the in-app picker, or with "Open with Paneru" from a file manager.
+- **A library of your comics.** Link one or more folders and Paneru finds the CBZ files in them (and in
+  the folders inside them), reading them where they are: nothing is copied into the app, moved or changed.
+  You can also add single comics, or use "Open with Paneru" from a file manager.
+- **Cover grid** on the home screen, most recently read first, with a progress bar on each comic and
+  "New" on ones you haven't opened. The folders are checked for new comics each time the app starts.
 - **Automatic panel detection** on each page, run in the background and cached per page.
 - **Panel-by-panel reading.** The view pans and zooms to each panel in turn, and dims the rest of the page.
   The last panel on a page leads to the first panel on the next.
@@ -22,8 +26,19 @@ detection is plain Kotlin.
   panels on a page. Fixes are saved per page of each comic and used from then on, also after a restart.
   The page line in the bottom bar ends in "· edited" on pages you've fixed.
 - **Remembers where you were:** the page and panel in each comic, each comic's reading direction, and your
-  view settings. Close the app mid-comic and it reopens there; from the home screen, **Continue reading**
-  goes back to the last comic.
+  view settings. Close the app mid-comic and it reopens there. Comics are recognised by their contents, so
+  a renamed or moved comic, or the same comic in two folders, keeps one reading position.
+
+### Library
+
+| To | Do this |
+| --- | --- |
+| Link a folder | **Link a folder** (or **Add → Link a folder**), then choose a folder and allow access. |
+| Add one comic | **Add → Add a single comic**. |
+| Read | Tap a cover. |
+| Remove a comic | Long-press its cover. Your place in it is kept and the file isn't deleted. |
+| Look for new comics | The refresh button at the top (it also happens when the app starts). |
+| Unlink a folder | The folder button at the top, then **Unlink**. |
 
 ### Controls
 
@@ -61,8 +76,8 @@ automatic page.
 1. Open the `Paneru` folder in Android Studio and let Gradle sync. The build versions are the same as
    BearInMind and RecipeBox (AGP 9.4.1, Gradle 9.6.0, Kotlin 2.2.10).
 2. Run the unit tests: `./gradlew test` (on Windows: `.\gradlew test`).
-3. Run the app, then copy `samples/test-pages.cbz` to the phone (or use any CBZ you own) and open it.
-   Turn on **Show detected panels** to check what was found.
+3. Run the app, copy `samples/test-pages.cbz` (or any CBZ you own) into a folder on the phone, and link that
+   folder. Turn on **Show detected panels** to check what was found.
 
 ## App icon
 
@@ -95,8 +110,16 @@ pages.
 - **A speech bubble or piece of art that crosses a gutter** joins the panels on either side of it into one.
   This is the most common failure on real comics. Fix it with **Edit panels → Split**.
 - **Borderless art on a white background** can be over- or under-split.
-- Only the most recent comic is kept in the app. Positions and reading direction are remembered for every
-  comic, so reopening an older one from the picker still picks up where you left it.
+- **Opening a comic copies it** into the app's storage first (one comic at a time; the reader needs a real
+  file), so a large comic takes a moment to open. Reopening the comic you were last reading skips the copy.
+- **The first scan of a big folder takes a while:** each new comic is read once, all the way through, to
+  recognise it and make its cover. Later scans only read new or changed files.
+- Only `.cbz` files are picked up from folders. Comics on cloud drives can be slow, or may not appear,
+  depending on the app that provides the folder.
+- A comic removed from a linked folder's library stays hidden while the folder is linked. To get it back,
+  unlink the folder and link it again, or add the file on its own.
+- Comics opened with "Open with" from a file manager aren't added to the library (unless they're also in a
+  linked folder); they appear under **Continue reading** until you open another comic.
 - Detection results aren't saved: pages without hand edits are detected again each time they're opened
   (it's fast). Positions, directions and hand-edited layouts are kept in a database in the app's storage,
   so they go if the app is uninstalled or its storage is cleared, and they aren't synced or exported yet.
@@ -109,16 +132,19 @@ pages.
 
 ```
 app/src/main/java/com/klakcodes/paneru/
-├── MainActivity.kt          Picker, "Open with" intent, switches between home and reader
-├── comic/                   CBZ reading (ComicArchive), copying picked files (ComicImporter), NaturalOrder sort
+├── MainActivity.kt          Folder and file pickers, "Open with" intent, switches between home and reader
+├── PaneruApp.kt             Application and the small AppContainer (database, BookStore, Library)
+├── comic/                   CBZ reading (ComicArchive), one-pass reading for the library (ComicInspector),
+│                            copying a comic in to read it (ComicImporter), page rules (ComicPages), NaturalOrder
 ├── library/                 BookStore (per-comic data in Room: position, direction, edited panels),
-│   │                        ReadingStore (app settings), the one-time import from pre-Room storage
+│   │                        Library (linked folders, scanning, covers), ReadingStore (app settings),
+│   │                        the one-time import from pre-Room storage
 │   └── db/                  Room database, entities and DAO
 ├── panels/                  PanelDetector, ReadingOrder, PanelEdits and PanelEditSession (all pure Kotlin),
 │                            and Bitmap → greyscale conversion
 ├── reader/                  ReaderViewModel (state, navigation, caching), ReaderScreen (gestures, bars),
 │                            PageView (the animated camera, spotlight and outlines), EditPanelsScreen
-├── home/                    The start screen
+├── home/                    The library screen (cover grid) and its LibraryViewModel
 └── ui/theme/                Dark Material 3 theme with dynamic colour
 art/                         The app icon as an SVG and the 512px Play Store image
 app/schemas/                 Exported Room schemas (checked in, for testing future migrations)
@@ -129,8 +155,8 @@ samples/test-pages.cbz       Five generated pages: a grid, mixed rows, slanted m
 
 - ~~**Milestone 2: fixing mistakes.** Edit panels by hand on a page: split, merge, redraw or reorder. Save the
   layouts and reading direction per book (Room).~~ Done.
-- **Milestone 3: formats and library.** CBR (junrar), CB7, PDF (PdfRenderer), EPUB comics; a library grid
-  with covers and reading progress.
+- **Milestone 3: formats and library.** ~~A library grid with covers and reading progress, from linked
+  folders.~~ Done. Still to do: CBR (junrar), CB7, PDF (PdfRenderer), EPUB comics.
 - **Milestone 4: smarter detection.** Handle speech bubbles that cross gutters. Optionally add an on-device
   ML panel model (TensorFlow Lite or ONNX) for hard pages, with XY-cut as the fallback.
 - **Later:** double-page spreads, reading-progress sync, and smoother page-turn animations between panels.
