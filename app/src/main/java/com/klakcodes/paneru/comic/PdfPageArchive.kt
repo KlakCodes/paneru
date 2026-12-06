@@ -2,8 +2,10 @@ package com.klakcodes.paneru.comic
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import com.klakcodes.paneru.panels.PanelRect
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -12,6 +14,9 @@ import java.io.IOException
 interface RenderedPageArchive : PageArchive {
     /** Draws page [index] with its longer side [maxSide] pixels long. */
     fun render(index: Int, maxSide: Int): Bitmap
+
+    /** Draws [region] (0..1 fractions) of page [index] at exactly [width] x [height] pixels. */
+    fun renderRegion(index: Int, region: PanelRect, width: Int, height: Int): Bitmap
 }
 
 /**
@@ -40,6 +45,28 @@ class PdfPageArchive private constructor(
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             bitmap.eraseColor(Color.WHITE)
             it.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            bitmap
+        }
+    }
+
+    @Synchronized
+    override fun renderRegion(index: Int, region: PanelRect, width: Int, height: Int): Bitmap {
+        val page = try {
+            renderer.openPage(index)
+        } catch (e: Exception) {
+            throw ComicFormatException("Page ${index + 1} of this PDF couldn't be drawn.")
+        }
+        return page.use {
+            // Map the region (in points) onto the whole bitmap.
+            val sx = width / (region.width * it.width).coerceAtLeast(1e-3f)
+            val sy = height / (region.height * it.height).coerceAtLeast(1e-3f)
+            val transform = Matrix().apply {
+                setScale(sx, sy)
+                preTranslate(-region.left * it.width, -region.top * it.height)
+            }
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(Color.WHITE)
+            it.render(bitmap, null, transform, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
             bitmap
         }
     }

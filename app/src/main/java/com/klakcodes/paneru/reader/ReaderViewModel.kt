@@ -15,6 +15,7 @@ import com.klakcodes.paneru.library.SavedLayout
 import com.klakcodes.paneru.panels.PageLayout
 import com.klakcodes.paneru.panels.PanelDetector
 import com.klakcodes.paneru.panels.PanelEditSession
+import com.klakcodes.paneru.panels.PanelRect
 import com.klakcodes.paneru.panels.ReadingDirection
 import com.klakcodes.paneru.panels.toGrayImage
 import kotlinx.coroutines.CancellationException
@@ -40,6 +41,8 @@ data class ReaderState(
     val pageCount: Int = 0,
     val pageIndex: Int = 0,
     val page: Bitmap? = null,
+    /** How much more detail the current page has than [page] (see [ComicArchive.detailScale]). Limits zooming in. */
+    val pageDetail: Float = 1f,
     val layout: PageLayout? = null,
     val panelIndex: Int = 0,
     val mode: ViewMode = ViewMode.Panels,
@@ -278,6 +281,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 loading = false,
                 pageIndex = index,
                 page = bitmap,
+                pageDetail = archive?.detailScale(index, bitmap) ?: 1f,
                 layout = layout,
                 panelIndex = panel.coerceIn(0, layout.panels.lastIndex),
             )
@@ -301,6 +305,21 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         val key = index to direction
         return detected[key]
             ?: withContext(Dispatchers.Default) { detector.detect(bitmap.toGrayImage(), direction) }.also { detected[key] = it }
+    }
+
+    /**
+     * A sharper copy of [region] (0..1 fractions) of page [index] at about [width] x [height] pixels, for
+     * the reader's zoom. Null if it can't be drawn, or the comic changed in the meantime.
+     */
+    suspend fun renderSharper(index: Int, region: PanelRect, width: Int, height: Int): Bitmap? {
+        val book = archive ?: return null
+        val drawn = withContext(Dispatchers.IO) {
+            // Out of memory included: a sharper copy is a nicety, never worth crashing for.
+            runCatching { book.renderRegion(index, region, width, height) }
+                .onFailure { Log.w("Paneru", "Couldn't draw a sharper copy of page ${index + 1}", it) }
+                .getOrNull()
+        }
+        return drawn?.takeIf { archive === book }
     }
 
     /** Opens "Edit panels" on the current page, starting from its saved layout or what the detector found. */
