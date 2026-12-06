@@ -8,7 +8,8 @@ import android.util.LruCache
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.klakcodes.paneru.comic.ComicArchive
-import com.klakcodes.paneru.comic.ComicImporter
+import com.klakcodes.paneru.comic.ComicFormatException
+import com.klakcodes.paneru.library.ComicOpener
 import com.klakcodes.paneru.container
 import com.klakcodes.paneru.library.ReadingStore
 import com.klakcodes.paneru.library.SavedLayout
@@ -21,6 +22,7 @@ import com.klakcodes.paneru.panels.toGrayImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -65,7 +67,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     private val detector = PanelDetector()
     private val store = app.container.readingStore
     private val books = app.container.books
-    private var archive: ComicArchive? = null
+    private val opener = app.container.opener
+    @Volatile private var archive: ComicArchive? = null
     private var loadJob: Job? = null
 
     /** Decoded pages, limited by memory (an eighth of what the app may use). */
@@ -104,41 +107,42 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 .distinctUntilChanged()
                 .collect { pos -> if (pos != null) saveQuietly { books.setPosition(pos.first, pos.second, pos.third) } }
         }
+        // Tidy up copies left by earlier versions and runs (quick: renames and cache deletions).
+        opener.tidyUp()
         // The app was closed with a comic open: go straight back into it.
         if (store.wasReading) resumeLast()
     }
 
-    /** Opens a comic the user picked. A comic read before opens where it was left. */
-    fun open(uri: Uri) = startOpening { ComicImporter.import(getApplication(), uri) }
+    /** Opens a comic handed over by "Open with" (copied in, so "Continue reading" works after a restart). */
+    fun open(uri: Uri) = startOpening { opener.fromOpenWith(uri) }
 
-    /**
-     * Opens a comic from the library. If it's the comic already copied in for reading, that copy is used,
-     * which saves copying a big file again.
-     */
-    fun openFromLibrary(bookId: String, uri: Uri) {
-        val last = store.lastBook
-        if (last?.id == bookId && ComicImporter.currentFile(getApplication()).exists()) resumeLast() else open(uri)
-    }
+    /** Opens a comic from the library, read in place from its document. */
+    fun openFromLibrary(uri: Uri) = startOpening { opener.fromLibrary(uri) }
 
     fun clearError() = _state.update { it.copy(error = null) }
 
     /** The id of the comic kept for "Continue reading", if there is one. */
     fun lastBookId(): String? = store.lastBook?.id
 
-    /** Reopens the comic kept for "Continue reading". */
+    /** Reopens the comic kept for "Continue reading": from the library, or the kept "Open with" copy. */
     fun resumeLast() {
         val last = store.lastBook ?: return
-        val file = ComicImporter.currentFile(getApplication())
-        if (!file.exists()) {
+        val libraryUri = last.uri
+        if (libraryUri != null) {
+            startOpening { opener.fromLibrary(Uri.parse(libraryUri)) }
+            return
+        }
+        val kept = opener.fromKeptCopy(last.id, last.title)
+        if (kept == null) {
             store.lastBook = null
             store.wasReading = false
             _state.update { it.copy(continueTitle = null) }
             return
         }
-        startOpening { ComicImporter.Imported(last.id, file, last.title) }
+        startOpening { kept }
     }
 
-    private fun startOpening(source: suspend () -> ComicImporter.Imported) {
+    private fun startOpening(find: suspend () -> ComicOpener.Opened) {
         loadJob?.cancel()
         _state.update {
             ReaderState(
@@ -151,19 +155,24 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         }
         loadJob = viewModelScope.launch {
             try {
-                // Close first: importing a new comic replaces the file the open one reads from.
+                // Close first: opening from "Open with" replaces the kept copy the open comic may read from.
                 closeArchive()
-                val book = source()
-                // Solid CBRs unpack pages into the cache as they're read; closing the comic clears it.
+                // Solid CBRs and CB7s unpack pages into the cache as they're read; closing the comic clears it.
                 val workDir = java.io.File(getApplication<Application>().cacheDir, "pages")
-                val opened = withContext(Dispatchers.IO) { ComicArchive.open(book.file, book.title, workDir) }
-                archive = opened
+                val book = find()
+                val opened = withContext(NonCancellable + Dispatchers.IO) {
+                    // Not cancellable, and kept straight away: the archive takes over the source here, and
+                    // closeArchive must always be able to close it.
+                    ComicArchive.open(book.source, book.title, workDir).also { archive = it }
+                }
+                // A library comic needs no kept copy any more.
+                if (book.libraryUri != null) withContext(Dispatchers.IO) { opener.deleteKeptCopy() }
                 val saved = books.open(book.id, opened.title, opened.pageCount)
                 savedLayouts = saved.layouts
 
                 val direction = saved.direction ?: store.lastDirection
                 val startPage = saved.page.coerceIn(0, opened.pageCount - 1)
-                store.lastBook = ReadingStore.LastBook(book.id, opened.title)
+                store.lastBook = ReadingStore.LastBook(book.id, opened.title, book.libraryUri)
                 store.wasReading = true
 
                 _state.update {
@@ -186,7 +195,12 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(
                         loading = false,
                         isOpen = false,
-                        error = e.message ?: "Couldn't open that comic.",
+                        error = when (e) {
+                            is ComicFormatException -> e.message
+                            is java.io.FileNotFoundException, is SecurityException ->
+                                "Couldn't open that comic. Is it still where it was? If its folder was unlinked, link it again."
+                            else -> null
+                        } ?: "Couldn't open that comic.",
                         continueTitle = store.lastBook?.title,
                     )
                 }

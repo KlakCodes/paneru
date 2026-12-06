@@ -50,7 +50,7 @@ class MainActivity : ComponentActivity() {
                 } else {
                     val actions = remember {
                         HomeActions(
-                            onOpen = { reader.openFromLibrary(it.bookId, Uri.parse(it.uri)) },
+                            onOpen = { reader.openFromLibrary(Uri.parse(it.uri)) },
                             onContinue = reader::resumeLast,
                             onLinkFolder = { folderPicker.launch(null) },
                             onAddFile = { filePicker.launch(arrayOf("*/*")) },

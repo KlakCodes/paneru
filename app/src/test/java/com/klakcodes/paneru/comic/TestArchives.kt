@@ -241,3 +241,28 @@ object TestArchives {
     private fun le(size: Int, fill: ByteBuffer.() -> Unit): ByteArray =
         ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN).apply(fill).array()
 }
+
+/**
+ * A comic held in memory, with no file behind it: like a document read through its descriptor. Counts
+ * how often it's closed, so tests can check archives close their source.
+ */
+class BytesSource(private val bytes: ByteArray) : ComicSource {
+    var closeCount = 0
+        private set
+
+    override val file: java.io.File? = null
+
+    override fun size(): Long = bytes.size.toLong()
+
+    override fun read(dst: java.nio.ByteBuffer, position: Long): Int {
+        check(closeCount == 0) { "read after close" }
+        if (position >= bytes.size) return -1
+        val n = minOf(dst.remaining().toLong(), bytes.size - position).toInt()
+        dst.put(bytes, position.toInt(), n)
+        return n
+    }
+
+    override fun close() {
+        closeCount++
+    }
+}

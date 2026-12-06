@@ -7,9 +7,9 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
-import android.provider.OpenableColumns
 import android.util.Log
 import android.util.LruCache
+import com.klakcodes.paneru.comic.ComicFiles
 import com.klakcodes.paneru.comic.ComicFormatException
 import com.klakcodes.paneru.comic.ComicInspector
 import com.klakcodes.paneru.comic.ComicPages
@@ -75,7 +75,7 @@ class Library(
     fun addFolder(tree: Uri) = scope.launch {
         guarded("Couldn't link that folder") {
             resolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            val name = queryName(DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)))
+            val name = Documents.name(resolver, DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)))
             dao.insertFolder(FolderEntity(tree.toString(), name ?: "Folder", System.currentTimeMillis()))
         }
         scanNow()
@@ -93,9 +93,9 @@ class Library(
     fun addFile(uri: Uri) = scope.launch {
         guarded("Couldn't add that comic") {
             resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            val found = queryFound(uri) ?: throw FileNotFoundException()
+            val found = Documents.find(resolver, uri) ?: throw FileNotFoundException()
             scanLock.withLock {
-                val bookId = readAndRecord(Uri.parse(found.uri), found.name)
+                val bookId = readAndRecord(found)
                     ?: throw ComicFormatException("That file isn't a comic Paneru can read (CBZ, CBR, CB7, PDF or EPUB).")
                 // Adding a comic on purpose brings it back if it was removed before.
                 dao.upsertFile(LibraryScan.row(found, folderUri = null, bookId = bookId, previous = null))
@@ -143,7 +143,7 @@ class Library(
                 plan.inspect.forEach { work += Triple(it, folder.uri, known[it.uri]) }
             }
             for (file in dao.singleFiles()) {
-                val now = queryFound(Uri.parse(file.uri))
+                val now = Documents.find(resolver, Uri.parse(file.uri))
                 when {
                     now == null -> {
                         dao.deleteFiles(listOf(file.uri))
@@ -157,7 +157,7 @@ class Library(
             _scanning.value = ScanProgress(0, work.size)
             work.forEachIndexed { i, (found, folderUri, previous) ->
                 val bookId = try {
-                    readAndRecord(Uri.parse(found.uri), found.name)
+                    readAndRecord(found)
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     Log.w(TAG, "Couldn't read ${found.name}", e)
@@ -176,20 +176,18 @@ class Library(
     }
 
     /** Reads a comic file once: records the comic and saves its cover. Returns its id, or null if it isn't a comic. */
-    private suspend fun readAndRecord(uri: Uri, name: String): String? {
-        val inspection = inspect(uri)
+    private suspend fun readAndRecord(found: LibraryScan.Found): String? {
+        val inspection = inspect(Uri.parse(found.uri), found.size)
         if (inspection.pageCount == 0) return null
-        books.withLock { it.scanned(inspection.id, ComicPages.titleFromFileName(name), inspection.pageCount) }
+        books.withLock { it.scanned(inspection.id, ComicPages.titleFromFileName(found.name), inspection.pageCount) }
         saveCover(inspection.id, inspection.cover)
         return inspection.id
     }
 
-    /** Reads a comic through a temporary copy in the cache (deleted straight after), since ZipFile needs a real file. */
-    private fun inspect(uri: Uri): ComicInspector.Inspection {
-        val scratch = File.createTempFile("inspect", ".cbz", app.cacheDir)
-        return (resolver.openInputStream(uri) ?: throw FileNotFoundException(uri.toString())).use { input ->
-            ComicInspector.inspect(input, scratch, PdfPageArchive.opener)
-        }
+    /** Reads a comic in place (see [ComicFiles]): hashes it for its id, and reads its first page. */
+    private fun inspect(uri: Uri, size: Long): ComicInspector.Inspection {
+        val workDir = File(app.cacheDir, "inspect")
+        return ComicInspector.inspect(ComicFiles.open(app, uri, size), workDir, PdfPageArchive.opener)
     }
 
     // --- Covers: the first page, shrunk to a thumbnail and kept in filesDir/covers/<bookId>.jpg ---
@@ -273,32 +271,6 @@ class Library(
             }
         }
         return found
-    }
-
-    /** A single document's details, or null if it's gone or can no longer be read. */
-    private fun queryFound(uri: Uri): LibraryScan.Found? = try {
-        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE, Document.COLUMN_LAST_MODIFIED), null, null, null)
-            ?.use { c ->
-                if (!c.moveToFirst()) return@use null
-                LibraryScan.Found(
-                    uri = uri.toString(),
-                    name = c.getString(0) ?: "comic.cbz",
-                    size = if (c.isNull(1)) -1 else c.getLong(1),
-                    lastModified = if (c.isNull(2)) 0 else c.getLong(2),
-                )
-            }
-    } catch (e: SecurityException) {
-        null
-    } catch (e: IllegalArgumentException) {
-        null // some providers throw this for documents that no longer exist
-    }
-
-    private fun queryName(uri: Uri): String? = try {
-        resolver.query(uri, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) c.getString(0) else null
-        }
-    } catch (e: Exception) {
-        null
     }
 
     private fun releasePermission(uri: Uri) {

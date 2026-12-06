@@ -20,7 +20,10 @@ class ComicInspectorTest {
 
     private fun sha256Id(bytes: ByteArray) = ComicPages.idFromSha256(MessageDigest.getInstance("SHA-256").digest(bytes))
 
-    private fun inspect(bytes: ByteArray) = ComicInspector.inspect(bytes.inputStream(), temp.root.resolve("scratch.cbz"))
+    private val workDir get() = temp.root.resolve("work")
+
+    /** Inspects a comic read in place, from memory (no file behind it, like a document's descriptor). */
+    private fun inspect(bytes: ByteArray) = ComicInspector.inspect(BytesSource(bytes), workDir)
 
     @Test
     fun `finds the pages and the first page in natural order`() {
@@ -60,7 +63,7 @@ class ComicInspectorTest {
         assertEquals("p01.jpg", result.coverName)
         assertArrayEquals("p01.jpg".toByteArray(), result.cover)
         assertEquals(sha256Id(bytes), result.id)
-        assertFalse(temp.root.resolve("scratch.cbz.pages").exists())
+        assertFalse(workDir.exists())
     }
 
     @Test
@@ -71,7 +74,7 @@ class ComicInspectorTest {
             override fun readPage(index: Int) = "rendered ${index + 1}".toByteArray()
             override fun close() = Unit
         }
-        val result = ComicInspector.inspect(bytes.inputStream(), temp.root.resolve("scratch.cbz")) { fake }
+        val result = ComicInspector.inspect(BytesSource(bytes), workDir) { fake }
         assertEquals(3, result.pageCount)
         assertEquals("page 1", result.coverName)
         assertArrayEquals("rendered 1".toByteArray(), result.cover)
@@ -92,23 +95,27 @@ class ComicInspectorTest {
     }
 
     @Test
-    fun `the temporary copy and any unpacked pages are deleted`() {
-        val scratch = temp.root.resolve("scratch.cbz")
-        ComicInspector.inspect(rar4("a.jpg", "b.jpg", solid = true).inputStream(), scratch)
-        assertFalse(scratch.exists())
-        assertFalse(temp.root.resolve("scratch.cbz.pages").exists())
+    fun `unpacked pages are deleted and the comic is closed`() {
+        val source = BytesSource(rar4("a.jpg", "b.jpg", solid = true))
+        assertEquals(2, ComicInspector.inspect(source, workDir).pageCount)
+        assertFalse(workDir.exists())
+        assertTrue(source.closeCount >= 1)
+        // Not a comic: closed too.
+        val junk = BytesSource("junk".toByteArray())
+        ComicInspector.inspect(junk, workDir)
+        assertTrue(junk.closeCount >= 1)
     }
 
     @Test
     fun `reading a real file gives the same answer`() {
         val bytes = cbz("ch1/p03.webp", "ch1/p01.webp", "ch1/p02.webp")
         val file = temp.newFile("comic.cbz").apply { writeBytes(bytes) }
-        val copied = inspect(bytes)
+        val inMemory = inspect(bytes)
         val direct = ComicInspector.inspectFile(file)
-        assertEquals(copied.id, direct.id)
+        assertEquals(inMemory.id, direct.id)
         assertEquals(3, direct.pageCount)
         assertEquals("ch1/p01.webp", direct.coverName)
-        assertArrayEquals(copied.cover, direct.cover)
+        assertArrayEquals(inMemory.cover, direct.cover)
     }
 
     @Test

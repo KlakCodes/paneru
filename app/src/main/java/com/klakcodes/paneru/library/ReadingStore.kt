@@ -13,16 +13,17 @@ class ReadingStore(context: Context) {
 
     private val prefs = context.getSharedPreferences("reading", Context.MODE_PRIVATE)
 
-    data class LastBook(val id: String, val title: String)
+    /** [uri] is the library document it was read from, or null for the kept "Open with" copy. */
+    data class LastBook(val id: String, val title: String, val uri: String? = null)
 
-    /** The comic kept in the app for "Continue reading". */
+    /** The comic for "Continue reading". */
     var lastBook: LastBook?
         get() {
             val id = prefs.getString(KEY_LAST_ID, null) ?: return null
-            return LastBook(id, prefs.getString(KEY_LAST_TITLE, null) ?: "")
+            return LastBook(id, prefs.getString(KEY_LAST_TITLE, null) ?: "", prefs.getString(KEY_LAST_URI, null))
         }
         set(value) {
-            prefs.edit().putString(KEY_LAST_ID, value?.id).putString(KEY_LAST_TITLE, value?.title).apply()
+            prefs.edit().putString(KEY_LAST_ID, value?.id).putString(KEY_LAST_TITLE, value?.title).putString(KEY_LAST_URI, value?.uri).apply()
         }
 
     /** True while a comic is open. If the app is closed in that state, it reopens straight into the comic. */
@@ -61,6 +62,7 @@ class ReadingStore(context: Context) {
     private companion object {
         const val KEY_LAST_ID = "last_id"
         const val KEY_LAST_TITLE = "last_title"
+        const val KEY_LAST_URI = "last_uri"
         const val KEY_WAS_READING = "was_reading"
         const val KEY_WHOLE_PAGES = "whole_pages"
         const val KEY_OUTLINES = "outlines"

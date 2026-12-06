@@ -138,11 +138,11 @@ class PageArchivesTest {
 
     @Test
     fun `pdfs go to the pdf opener, by contents not name`() {
-        var opened: File? = null
-        val opener: PdfOpener = { file -> opened = file; FakePdf(listOf("page 1", "page 2")) }
+        var opened: ComicSource? = null
+        val opener: PdfOpener = { source -> opened = source; FakePdf(listOf("page 1", "page 2")) }
         val file = file("%PDF-1.7\n...".toByteArray(), "mislabelled.cbz")
         PageArchives.open(file, workDir, opener).use { assertEquals(listOf("page 1", "page 2"), it.pageNames) }
-        assertEquals(file, opened)
+        assertEquals(file, opened?.file)
     }
 
     @Test

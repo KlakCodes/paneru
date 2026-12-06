@@ -8,7 +8,7 @@ import androidx.room.PrimaryKey
 import com.klakcodes.paneru.panels.ReadingDirection
 
 /**
- * One comic the reader has opened. [id] is the hash from ComicImporter, so a comic matches wherever its
+ * One comic the reader has opened. [id] is the hash of the file (ComicPages.idFromSha256), so a comic matches wherever its
  * file comes from.
  */
 @Entity(tableName = "books")

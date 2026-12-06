@@ -90,8 +90,15 @@ class ComicArchive private constructor(
     override fun close() = pages.close()
 
     companion object {
-        /** @param workDir scratch space for formats that need it (solid CBRs); deleted on close. */
+        /**
+         * Opens a comic read in place from [source], which it takes over (closing the archive closes it).
+         * @param workDir scratch space for formats that need it (solid CBRs, CB7s); deleted on close.
+         */
+        fun open(source: ComicSource, title: String, workDir: File): ComicArchive =
+            ComicArchive(PageArchives.open(source, workDir, PdfPageArchive.opener), title)
+
+        /** Opens a comic file in place. */
         fun open(file: File, title: String, workDir: File): ComicArchive =
-            ComicArchive(PageArchives.open(file, workDir, PdfPageArchive.opener), title)
+            open(FileChannelSource.of(file), title, workDir)
     }
 }

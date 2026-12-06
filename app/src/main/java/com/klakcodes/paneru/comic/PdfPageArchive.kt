@@ -26,6 +26,7 @@ interface RenderedPageArchive : PageArchive {
 class PdfPageArchive private constructor(
     private val fd: ParcelFileDescriptor,
     private val renderer: PdfRenderer,
+    private val source: ComicSource,
 ) : RenderedPageArchive {
 
     override val pageNames: List<String> = List(renderer.pageCount) { "page ${it + 1}" }
@@ -83,8 +84,12 @@ class PdfPageArchive private constructor(
 
     @Synchronized
     override fun close() {
-        renderer.close()
-        fd.close()
+        try {
+            renderer.close()
+            fd.close()
+        } finally {
+            source.close()
+        }
     }
 
     companion object {
@@ -93,8 +98,15 @@ class PdfPageArchive private constructor(
         /** A [PdfOpener] for [PageArchives.open] and [ComicInspector]. */
         val opener: PdfOpener = ::open
 
-        fun open(file: File): PdfPageArchive {
-            val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        /** Opens a PDF read in place from [source], which the archive takes over. */
+        fun open(source: ComicSource): PdfPageArchive {
+            val file = source.file
+            // PdfRenderer reads with positional reads, so its own copy of the descriptor can share the file.
+            val fd = when {
+                source is DescriptorSource -> source.dupDescriptor()
+                file != null -> ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                else -> throw ComicFormatException("This PDF can't be opened here.")
+            }
             val renderer = try {
                 PdfRenderer(fd)
             } catch (e: SecurityException) {
@@ -104,7 +116,7 @@ class PdfPageArchive private constructor(
                 fd.close()
                 throw ComicFormatException("This PDF couldn't be read. It may be damaged.")
             }
-            return PdfPageArchive(fd, renderer)
+            return PdfPageArchive(fd, renderer, source)
         }
     }
 }

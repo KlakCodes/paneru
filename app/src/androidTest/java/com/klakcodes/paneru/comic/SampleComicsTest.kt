@@ -1,11 +1,14 @@
 package com.klakcodes.paneru.comic
 
 import android.graphics.BitmapFactory
+import android.os.ParcelFileDescriptor
+import com.klakcodes.paneru.panels.PanelRect
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -104,5 +107,51 @@ class SampleComicsTest {
             }
         }
         assertFalse("unpacked pages are deleted on close", workDir.exists())
+    }
+
+    // --- Read in place through a file descriptor, as library comics are ---
+
+    private fun throughDescriptor(name: String): ComicArchive {
+        val file = sample(name)
+        val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        val source = checkNotNull(ComicFiles.inPlace(descriptor, file.length())) { "$name should be read in place" }
+        assertNull("no file behind a descriptor", source.file)
+        return ComicArchive.open(source, name, File(dir, "pages-$name"))
+    }
+
+    @Test
+    fun everyFormatReadsTheSameThroughADescriptor() {
+        val cbz = ComicArchive.open(sample("test-pages.cbz"), "cbz", File(dir, "unused"))
+        cbz.use {
+            for (name in listOf("test-pages.cbz", "test-pages.cbr", "test-pages.cb7", "test-pages.epub")) {
+                throughDescriptor(name).use { other ->
+                    assertEquals(name, 5, other.pageCount)
+                    for (i in other.pageCount - 1 downTo 0) {
+                        val a = cbz.decodePage(i, 1600)
+                        val b = other.decodePage(i, 1600)
+                        assertEquals("$name page $i size", a.width to a.height, b.width to b.height)
+                        assertEquals("$name page $i centre pixel", a.getPixel(a.width / 2, a.height / 2), b.getPixel(b.width / 2, b.height / 2))
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun pdfDrawsThroughADescriptor() {
+        throughDescriptor("test-pages.pdf").use { pdf ->
+            assertEquals(5, pdf.pageCount)
+            assertEquals(1600, pdf.decodePage(4, 1600).height)
+            // The sharp zoom re-render draws through a second copy of the descriptor.
+            val region = pdf.renderRegion(0, PanelRect(0.25f, 0.25f, 0.75f, 0.75f), 400, 300)
+            assertEquals(400, region!!.width)
+        }
+    }
+
+    @Test
+    fun aPipeIsNotReadInPlace() {
+        val (read, write) = ParcelFileDescriptor.createPipe()
+        write.close()
+        assertNull(ComicFiles.inPlace(read, 1000))
     }
 }

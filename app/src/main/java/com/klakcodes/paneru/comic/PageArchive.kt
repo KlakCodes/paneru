@@ -4,22 +4,27 @@ import com.github.junrar.Archive
 import com.github.junrar.exception.RarException
 import com.github.junrar.exception.UnsupportedRarEncryptedException
 import com.github.junrar.exception.UnsupportedRarV5Exception
+import com.github.junrar.io.SeekableReadOnlyByteChannel
 import com.github.junrar.rarfile.FileHeader
+import com.github.junrar.volume.Volume
+import com.github.junrar.volume.VolumeManager
 import org.apache.commons.compress.MemoryLimitException
 import org.apache.commons.compress.PasswordRequiredException
 import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
+import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
+import org.apache.commons.compress.archivers.zip.ZipFile
 import java.io.Closeable
 import java.io.File
 import java.io.OutputStream
-import java.util.zip.ZipEntry
-import java.util.zip.ZipFile
+import java.nio.ByteBuffer
+import java.nio.channels.SeekableByteChannel
 
 class ComicFormatException(message: String) : Exception(message)
 
 /**
- * The pages of a comic archive (CBZ or CBR): their names in reading order, and each page's image file.
- * Pure Kotlin, so it runs in plain JVM unit tests; decoding images is up to the caller.
+ * The pages of a comic: their names in reading order, and each page's image file. Pure Kotlin, so it runs
+ * in plain JVM unit tests; decoding images is up to the caller. Closing it closes its [ComicSource].
  */
 interface PageArchive : Closeable {
     /** Page names in reading order, with `/` as the folder separator. */
@@ -34,28 +39,36 @@ interface PageArchive : Closeable {
 
 /**
  * Opens a PDF. PDF pages have to be drawn, which only Android can do (PdfRenderer), so this pure layer is
- * handed an opener by the Android side; without one, PDFs are refused with a message.
+ * handed an opener by the Android side; without one, PDFs are refused with a message. The archive it returns
+ * owns the source.
  */
-typealias PdfOpener = (File) -> PageArchive
+typealias PdfOpener = (ComicSource) -> PageArchive
 
 object PageArchives {
 
     /**
-     * Opens [file] as a comic, by what's inside it rather than its extension (plenty of .cbr files are
-     * really zips). [workDir] is where RAR and 7z pages may be unpacked; it's created if needed and deleted on
-     * close. [pdf] opens PDFs (see [PdfOpener]).
+     * Opens a comic, read in place from [source], by what's inside it rather than its name (plenty of .cbr
+     * files are really zips). [workDir] is where RAR and 7z pages may be unpacked; it's created if needed and
+     * deleted on close. [pdf] opens PDFs (see [PdfOpener]).
+     *
+     * The archive takes over [source] and closes it when it's closed; if opening fails, [source] is closed here.
      *
      * @throws ComicFormatException for anything that isn't a readable comic, with a message for the reader.
      */
-    fun open(file: File, workDir: File, pdf: PdfOpener? = null): PageArchive {
-        val archive = when (Format.of(file)) {
-            Format.Rar4 -> RarPageArchive.open(file, workDir)
-            Format.Rar5 -> throw ComicFormatException(
-                "This CBR is a RAR 5 archive, which Paneru can't read yet. Re-saving it as CBZ (or as an older RAR) works.",
-            )
-            Format.SevenZip -> SevenZipPageArchive.open(file, workDir)
-            Format.Pdf -> pdf?.invoke(file) ?: throw ComicFormatException("PDFs can't be opened here.")
-            Format.Zip, Format.Unknown -> ZipPageArchive.open(file)
+    fun open(source: ComicSource, workDir: File, pdf: PdfOpener? = null): PageArchive {
+        val archive = try {
+            when (Format.of(source)) {
+                Format.Rar4 -> RarPageArchive.open(source, workDir)
+                Format.Rar5 -> throw ComicFormatException(
+                    "This CBR is a RAR 5 archive, which Paneru can't read yet. Re-saving it as CBZ (or as an older RAR) works.",
+                )
+                Format.SevenZip -> SevenZipPageArchive.open(source, workDir)
+                Format.Pdf -> pdf?.invoke(source) ?: throw ComicFormatException("PDFs can't be opened here.")
+                Format.Zip, Format.Unknown -> ZipPageArchive.open(source)
+            }
+        } catch (e: Exception) {
+            source.close()
+            throw e
         }
         if (archive.pageNames.isEmpty()) {
             archive.close()
@@ -63,6 +76,9 @@ object PageArchives {
         }
         return archive
     }
+
+    /** Opens a comic file in place (see the other [open]). */
+    fun open(file: File, workDir: File, pdf: PdfOpener? = null): PageArchive = open(FileChannelSource.of(file), workDir, pdf)
 
     /** Puts pages in reading order: [NaturalOrder] on their names, junk skipped. */
     internal fun <T> pagesInOrder(entries: List<T>, name: (T) -> String): List<T> =
@@ -76,11 +92,10 @@ object PageArchives {
             private val RAR5 = byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00)
 
             /** Tells formats apart by their first bytes. */
-            fun of(file: File): Format {
-                val head = ByteArray(8)
-                val read = file.inputStream().use { it.read(head) }.coerceAtLeast(0)
-                fun startsWith(magic: ByteArray) = read >= magic.size && magic.indices.all { head[it] == magic[it] }
-                val text = String(head, 0, read, Charsets.ISO_8859_1)
+            fun of(source: ComicSource): Format {
+                val head = ComicSources.head(source, 8)
+                fun startsWith(magic: ByteArray) = head.size >= magic.size && magic.indices.all { head[it] == magic[it] }
+                val text = String(head, Charsets.ISO_8859_1)
                 return when {
                     text.startsWith("PK") -> Zip
                     startsWith(RAR5) -> Rar5
@@ -94,25 +109,43 @@ object PageArchives {
     }
 }
 
-/** A CBZ or EPUB: pages read straight out of the zip, in any order. */
-internal class ZipPageArchive private constructor(private val zip: ZipFile, private val pages: List<ZipEntry>) : PageArchive {
+/**
+ * A CBZ or EPUB: pages read straight out of the zip, in any order, through the zip's central directory
+ * (Commons Compress). Its index is read once, so pages written with sizes after the data are fine.
+ */
+internal class ZipPageArchive private constructor(
+    private val zip: ZipFile,
+    private val source: ComicSource,
+    private val pages: List<ZipArchiveEntry>,
+) : PageArchive {
 
     override val pageNames: List<String> = pages.map { it.name }
 
-    override fun readPage(index: Int): ByteArray = zip.getInputStream(pages[index]).use { it.readBytes() }
+    @Synchronized
+    override fun readPage(index: Int): ByteArray = try {
+        zip.getInputStream(pages[index]).use { it.readBytes() }
+    } catch (e: java.io.IOException) {
+        throw ComicFormatException("Page ${index + 1} couldn't be read: this comic may be damaged.")
+    }
 
-    override fun close() = zip.close()
+    override fun close() {
+        try {
+            zip.close()
+        } finally {
+            source.close()
+        }
+    }
 
     companion object {
-        fun open(file: File): ZipPageArchive {
+        fun open(source: ComicSource): ZipPageArchive {
             val zip = try {
-                ZipFile(file)
+                ZipFile.builder().setSeekableByteChannel(source.openChannel()).get()
             } catch (e: Exception) {
                 throw ComicFormatException("This doesn't look like a comic (CBZ, CBR, CB7, PDF or EPUB).")
             }
-            val entries = zip.entries().asSequence().filter { !it.isDirectory }.toList()
+            val entries = zip.entries.asSequence().filter { !it.isDirectory }.toList()
             val names = entries.mapTo(HashSet()) { it.name }
-            if (!EpubPages.isEpub(names)) return ZipPageArchive(zip, PageArchives.pagesInOrder(entries) { it.name })
+            if (!EpubPages.isEpub(names)) return ZipPageArchive(zip, source, PageArchives.pagesInOrder(entries) { it.name })
 
             // An EPUB: its own reading order, not the file names'.
             val pages = try {
@@ -122,7 +155,7 @@ internal class ZipPageArchive private constructor(private val zip: ZipFile, priv
                 throw if (e is ComicFormatException) e else ComicFormatException("This EPUB couldn't be read. It may be damaged.")
             }
             val byName = entries.associateBy { it.name }
-            return ZipPageArchive(zip, pages.map { byName.getValue(it) })
+            return ZipPageArchive(zip, source, pages.map { byName.getValue(it) })
         }
     }
 }
@@ -137,6 +170,7 @@ internal class ZipPageArchive private constructor(private val zip: ZipFile, priv
  */
 internal class RarPageArchive private constructor(
     private val rar: Archive,
+    private val source: ComicSource,
     private val workDir: File,
     private val pages: List<FileHeader>,
 ) : PageArchive {
@@ -173,17 +207,59 @@ internal class RarPageArchive private constructor(
     }
 
     override fun close() {
-        rar.close()
-        workDir.deleteRecursively()
+        try {
+            rar.close()
+        } finally {
+            source.close()
+            workDir.deleteRecursively()
+        }
+    }
+
+    /** The whole archive as junrar's one volume (multi-part RARs aren't supported), read through [source]. */
+    private class SourceVolumes(private val source: ComicSource) : VolumeManager {
+        override fun nextVolume(archive: Archive, last: Volume?): Volume? = if (last != null) null else object : Volume {
+            override fun getChannel(): SeekableReadOnlyByteChannel = JunrarChannel(source.openChannel())
+            override fun getLength(): Long = source.size()
+            override fun getArchive(): Archive = archive
+        }
+    }
+
+    /** junrar's channel interface over a [SeekableByteChannel]. */
+    private class JunrarChannel(private val channel: SeekableByteChannel) : SeekableReadOnlyByteChannel {
+        private val one = ByteBuffer.allocate(1)
+
+        override fun getPosition(): Long = channel.position()
+
+        override fun setPosition(pos: Long) {
+            channel.position(pos)
+        }
+
+        override fun read(): Int {
+            one.clear()
+            return if (channel.read(one) <= 0) -1 else one.get(0).toInt() and 0xFF
+        }
+
+        override fun read(buffer: ByteArray, off: Int, count: Int): Int {
+            if (count == 0) return 0
+            val n = channel.read(ByteBuffer.wrap(buffer, off, count))
+            return if (n <= 0) -1 else n
+        }
+
+        override fun readFully(buffer: ByteArray, count: Int): Int {
+            ComicSources.readFully(channel, buffer, 0, count)
+            return count
+        }
+
+        override fun close() = channel.close()
     }
 
     companion object {
         /** RAR names made on Windows use backslashes. */
         private fun nameOf(header: FileHeader) = header.fileName.replace('\\', '/')
 
-        fun open(file: File, workDir: File): RarPageArchive {
+        fun open(source: ComicSource, workDir: File): RarPageArchive {
             val rar = try {
-                Archive(file)
+                Archive(SourceVolumes(source), null, null)
             } catch (e: UnsupportedRarV5Exception) {
                 throw ComicFormatException("This CBR is a RAR 5 archive, which Paneru can't read yet.")
             } catch (e: UnsupportedRarEncryptedException) {
@@ -201,7 +277,7 @@ internal class RarPageArchive private constructor(
                 rar.close()
                 throw ComicFormatException("This CBR couldn't be read. It may be damaged or incomplete.")
             }
-            return RarPageArchive(rar, workDir, PageArchives.pagesInOrder(files, ::nameOf))
+            return RarPageArchive(rar, source, workDir, PageArchives.pagesInOrder(files, ::nameOf))
         }
     }
 }
@@ -258,6 +334,7 @@ internal object NullOutput : OutputStream() {
  */
 internal class SevenZipPageArchive private constructor(
     private val sevenZ: SevenZFile,
+    private val source: ComicSource,
     private val workDir: File,
     entries: List<SevenZArchiveEntry>,
     private val pages: List<Int>,
@@ -296,8 +373,12 @@ internal class SevenZipPageArchive private constructor(
     }
 
     override fun close() {
-        sevenZ.close()
-        workDir.deleteRecursively()
+        try {
+            sevenZ.close()
+        } finally {
+            source.close()
+            workDir.deleteRecursively()
+        }
     }
 
     companion object {
@@ -306,11 +387,14 @@ internal class SevenZipPageArchive private constructor(
 
         private fun nameOf(entry: SevenZArchiveEntry) = entry.name.orEmpty().replace('\\', '/')
 
-        fun open(file: File, workDir: File): SevenZipPageArchive {
+        // 7z's "ultra" setting needs about 64 MB to unpack. Much more than that would run the phone out of
+        // memory and crash, so refuse it with a message instead.
+        private fun sevenZ(source: ComicSource): SevenZFile =
+            SevenZFile.builder().setSeekableByteChannel(source.openChannel()).setMaxMemoryLimitKb(MAX_MEMORY_KB).get()
+
+        fun open(source: ComicSource, workDir: File): SevenZipPageArchive {
             val sevenZ = try {
-                // 7z's "ultra" setting needs about 64 MB to unpack. Much more than that would run the phone out
-                // of memory and crash, so refuse it with a message instead.
-                SevenZFile.builder().setFile(file).setMaxMemoryLimitKb(MAX_MEMORY_KB).get()
+                sevenZ(source)
             } catch (e: PasswordRequiredException) {
                 throw ComicFormatException(PASSWORD_MESSAGE)
             } catch (e: Exception) {
@@ -321,7 +405,7 @@ internal class SevenZipPageArchive private constructor(
             // With only the contents encrypted, the file list still opens. Reading one byte through a second
             // handle sets up the decoder, which asks for the password at once: catch it here, not on page 1.
             try {
-                SevenZFile.builder().setFile(file).setMaxMemoryLimitKb(MAX_MEMORY_KB).get().use { probe ->
+                sevenZ(source).use { probe ->
                     while (true) {
                         val entry = probe.nextEntry ?: break
                         if (entry.hasStream()) {
@@ -339,7 +423,7 @@ internal class SevenZipPageArchive private constructor(
             val pages = PageArchives.pagesInOrder(entries.indices.filter { !entries[it].isDirectory && entries[it].hasStream() }) {
                 nameOf(entries[it])
             }
-            return SevenZipPageArchive(sevenZ, workDir, entries, pages)
+            return SevenZipPageArchive(sevenZ, source, workDir, entries, pages)
         }
     }
 }
