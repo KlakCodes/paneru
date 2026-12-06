@@ -3,12 +3,18 @@
 *Paneru* (パネル) is Japanese for "panel".
 
 A comic and manga reader for Android that finds the panels on each page and shows them one at a time,
-gliding from panel to panel instead of making you pinch and zoom.
+gliding from panel to panel, so you rarely need to pinch and zoom.
 
 Stack: Kotlin · Jetpack Compose (Material 3) · Coroutines/StateFlow · Room. No native libraries: panel
 detection is plain Kotlin.
 
-## What works in this first version (0.1.0-alpha)
+## Install
+
+Download the APK from the [Releases page](https://github.com/KlakCodes/paneru/releases) on your phone,
+open it and allow the install. Paneru needs Android 8.0 or newer. Releases are early alphas, signed
+with a development key; see [CHANGELOG.md](CHANGELOG.md) for what each one brings.
+
+## Features
 
 - **CBZ, CBR, CB7, PDF and EPUB comics.** CBR support covers RAR 1.5 to 4.x archives, solid ones included; CB7 covers
   7-Zip archives with the usual compression (LZMA, LZMA2, Deflate, BZip2). PDF pages are drawn with Android's
@@ -89,7 +95,7 @@ Panels smaller than about 3% of the page's width or height are ignored. A page s
 just one, is shown whole. Saving a page that matches what the detector found turns it back into an
 automatic page.
 
-## Getting started
+## Building from source
 
 1. Open the `Paneru` folder in Android Studio and let Gradle sync. The build versions are the same as
    BearInMind and RecipeBox (AGP 9.4.1, Gradle 9.6.0, Kotlin 2.2.10).

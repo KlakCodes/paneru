@@ -24,7 +24,10 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Signed with the debug key for now, like BearInMind's GitHub pre-releases.
+            // Alpha releases are signed with the debug key, like BearInMind's GitHub pre-releases. Android only
+            // installs an update signed with the same key, so this lets a release install over a debug build
+            // (and the other way round) without uninstalling, which would wipe the library and reading data.
+            // A real release key comes later; switching to it will need one uninstall.
             signingConfig = signingConfigs.getByName("debug")
         }
     }

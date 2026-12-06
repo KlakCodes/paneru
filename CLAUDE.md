@@ -19,7 +19,7 @@ feature list, controls and roadmap.
 ## Stack and build
 
 - Kotlin 2.2.10 (built into AGP 9.4.1), Gradle 9.6.0, Jetpack Compose (BOM 2026.02.01), Material 3.
-- compileSdk 37 (`compileSdk { version = release(37) }`), targetSdk 35, minSdk 26.
+- compileSdk 37 (`compileSdk { version = release(37) }`), targetSdk 37, minSdk 26.
 - AGP 9 built-in Kotlin: there is **no** `org.jetbrains.kotlin.android` plugin and no `kotlinOptions`.
   `android.disallowKotlinSourceSets=false` is in gradle.properties.
 - The build setup mirrors the user's BearInMind and RecipeBox projects, which are known to build on this PC.
@@ -200,6 +200,24 @@ feature list, controls and roadmap.
   (the shared `drawPanelOutline` from PageView), handles on a single selected panel (48dp touch targets),
   and a wrapping toolbar. Only transient gesture state (the drag in progress) lives in the composable.
   Back acts as Cancel and asks before discarding changes.
+
+## Releasing
+
+Releases are GitHub pre-releases with an APK attached, like BearInMind.
+
+1. In `app/build.gradle.kts`, bump `versionCode` by 1 and set `versionName` (e.g. `0.2.0-alpha`).
+2. Add a section to `CHANGELOG.md` (`## <versionName> — <date>`), written for people installing the app.
+3. Run `./gradlew test`, `./gradlew lintRelease` and `./gradlew assembleRelease`; fix failures and lint
+   errors (warnings only if they affect users).
+4. Copy `app/build/outputs/apk/release/app-release.apk` to `build/Paneru-<versionName>.apk` (not committed).
+5. Commit, then tag `vX.Y.Z[-alpha]` as an annotated tag (`git tag -a v0.2.0-alpha -m "..."`).
+6. Push `main` and the tag, then publish a pre-release with the APK, its notes being just that version's
+   CHANGELOG section: `gh release create <tag> build/Paneru-<versionName>.apk --repo KlakCodes/paneru
+   --prerelease --title "Paneru <versionName>" --notes-file <notes>`.
+
+Releases are signed with the **debug key** for now (`signingConfig` in the release build type), so they
+install over debug builds from this PC without wiping the user's data. Moving to a real release key
+will need one uninstall; ask first.
 
 ## Conventions
 
