@@ -12,7 +12,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,10 +38,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,16 +60,20 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.klakcodes.paneru.panels.PanelRect
 import com.klakcodes.paneru.panels.ReadingDirection
-import kotlin.math.abs
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 private val BarColour = Color(0xE6141218)
+
+/** How long the zoom must rest before a sharper copy of the screen is drawn. */
+private const val SHARPEN_DELAY_MILLIS = 150L
 
 /** Everything one page needs to draw itself, so a page sliding out keeps showing what it showed. */
 private data class PageFrame(
     val book: String,
     val pageIndex: Int,
     val page: Bitmap,
+    val pageDetail: Float,
     val focus: PanelRect,
     val spotlight: Boolean,
     val outlines: List<PanelRect>?,
@@ -85,39 +91,57 @@ fun ReaderScreen(state: ReaderState, viewModel: ReaderViewModel) {
         return
     }
 
+    // Pinch-to-zoom: UI state only, never saved. It resets when the panel or page changes.
+    val scope = rememberCoroutineScope()
+    val zoom = remember { ReaderZoom(scope) }
+    val pageKey: Any = state.title to state.pageIndex
+    SideEffect { zoom.currentKey = pageKey }
+
     BackHandler { viewModel.close() }
+    // Registered later, so it goes first: Back while zoomed goes back to the normal view.
+    BackHandler(enabled = zoom.isZoomed) { zoom.reset() }
 
     // Gesture handlers outlive recompositions, so they read the latest direction through this.
     val rtl by rememberUpdatedState(state.direction == ReadingDirection.RightToLeft)
     val swipeThreshold = with(LocalDensity.current) { 64.dp.toPx() }
+
+    // Once the zoom comes to rest, draw what's on screen again from the full-size page, if that's sharper.
+    val latest by rememberUpdatedState(state)
+    LaunchedEffect(zoom.restCount) {
+        if (zoom.restCount == 0) return@LaunchedEffect
+        delay(SHARPEN_DELAY_MILLIS)
+        val key = zoom.currentKey ?: return@LaunchedEffect
+        val geometry = zoom.geometry ?: return@LaunchedEffect
+        val z = zoom.zoom
+        if (zoom.owner != key || z.isNone) return@LaunchedEffect
+        // Only worth it when the page's pixels are being enlarged and the page has more detail to give.
+        if (latest.pageDetail <= 1f || geometry.place(z).scale <= 1f) return@LaunchedEffect
+        val area = geometry.visibleArea(z) ?: return@LaunchedEffect
+        val bitmap = viewModel.renderSharper(latest.pageIndex, area.rect, area.width, area.height) ?: return@LaunchedEffect
+        if (zoom.owner == key && zoom.currentKey == key && !zoom.zoom.isNone) {
+            zoom.sharper = SharperArea(key, area.rect, bitmap.asImageBitmap())
+        }
+    }
 
     Box(
         Modifier
             .fillMaxSize()
             .background(Color.Black)
             .pointerInput(Unit) {
-                // Tap the outer thirds to move, the middle to show or hide the controls.
+                // Tap the outer thirds to move, the middle to show or hide the controls; swipe to move;
+                // pinch, double-tap and (while zoomed) drag to zoom. See readerGestures.
                 // In manga mode the left side moves forward, like turning a manga's pages.
-                detectTapGestures { tap ->
-                    val x = tap.x / size.width
-                    when {
-                        x < 0.3f -> if (rtl) viewModel.next() else viewModel.previous()
-                        x > 0.7f -> if (rtl) viewModel.previous() else viewModel.next()
-                        else -> showControls = !showControls
-                    }
-                }
-            }
-            .pointerInput(Unit) {
-                var dragged = 0f
-                detectHorizontalDragGestures(
-                    onDragStart = { dragged = 0f },
-                    onHorizontalDrag = { _, dx -> dragged += dx },
-                    onDragEnd = {
-                        if (abs(dragged) > swipeThreshold) {
-                            val swipedLeft = dragged < 0
-                            if (swipedLeft != rtl) viewModel.next() else viewModel.previous()
-                        }
-                    },
+                readerGestures(
+                    zoom = zoom,
+                    swipeThreshold = swipeThreshold,
+                    actions = ReaderGestureActions(
+                        onEdgeTap = { right ->
+                            zoom.reset() // also when there's nowhere left to go
+                            if (right != rtl) viewModel.next() else viewModel.previous()
+                        },
+                        onSwipe = { left -> if (left != rtl) viewModel.next() else viewModel.previous() },
+                        onMiddleTap = { showControls = !showControls },
+                    ),
                 )
             },
     ) {
@@ -129,10 +153,15 @@ fun ReaderScreen(state: ReaderState, viewModel: ReaderViewModel) {
                 book = state.title,
                 pageIndex = state.pageIndex,
                 page = page,
+                pageDetail = state.pageDetail,
                 focus = if (inPanels) layout.panels[state.panelIndex.coerceIn(layout.panels.indices)] else PanelRect.FullPage,
                 spotlight = inPanels,
                 outlines = if (state.showOutlines && !layout.isFullPage) layout.panels else null,
             )
+            // Moving to another panel or page glides the zoom back to normal, alongside the camera's
+            // glide or the page slide, so zoom never carries over.
+            LaunchedEffect(pageKey, frame.focus) { zoom.reset() }
+
             // Each page gets its own PageView, so the camera only glides between panels on the
             // same page. Moving to another page slides the pages sideways instead, and the new
             // page's camera starts on its first panel (or its last, when going back).
@@ -152,15 +181,22 @@ fun ReaderScreen(state: ReaderState, viewModel: ReaderViewModel) {
                 modifier = Modifier.fillMaxSize(),
             ) { f ->
                 val image = remember(f.page) { f.page.asImageBitmap() }
+                val key: Any = f.book to f.pageIndex
                 PageView(
                     page = image,
                     focus = f.focus,
                     spotlight = f.spotlight,
                     outlines = f.outlines,
                     modifier = Modifier.fillMaxSize(),
+                    // Only the page the zoom belongs to is zoomed: a page sliding in starts at its normal view.
+                    zoom = zoom.zoomFor(key),
+                    maxScale = Zoom.MAX_SOURCE_MAGNIFICATION * f.pageDetail,
+                    sharper = zoom.sharper?.takeIf { it.pageKey == key },
+                    onGeometry = { zoom.reportGeometry(key, it) },
                 )
             }
         }
+
 
         if (state.loading && page == null) {
             CircularProgressIndicator(Modifier.align(Alignment.Center))

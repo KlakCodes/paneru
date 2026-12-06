@@ -33,10 +33,14 @@ private val OutlineLabelStyle = TextStyle(color = Color.White, fontSize = 14.sp,
 
 /**
  * Draws a page through a "camera": [focus] is the part of the page (as 0..1 fractions) to fit on screen.
- * When [focus] changes the camera glides there, which gives the pan-and-zoom between panels.
+ * When [focus] changes the camera glides there, which gives the pan-and-zoom between panels. The reader's
+ * pinch [zoom] is applied on top (see [ZoomGeometry]); [Zoom.None] draws exactly the camera's view.
  *
  * @param spotlight dims everything outside [focus], so neighbouring panels don't distract.
  * @param outlines if not null, draws these panel boxes with their reading-order numbers (for checking detection).
+ * @param maxScale the most screen pixels per page-bitmap pixel before the page looks soft (limits zooming in).
+ * @param sharper a sharper copy of part of the page, drawn over it.
+ * @param onGeometry told the page's geometry each time it's drawn, for the zoom gestures.
  */
 @Composable
 fun PageView(
@@ -45,6 +49,10 @@ fun PageView(
     spotlight: Boolean,
     outlines: List<PanelRect>?,
     modifier: Modifier = Modifier,
+    zoom: Zoom = Zoom.None,
+    maxScale: Float = Float.POSITIVE_INFINITY,
+    sharper: SharperArea? = null,
+    onGeometry: ((ZoomGeometry) -> Unit)? = null,
 ) {
     val camera by animateRectAsState(
         targetValue = Rect(focus.left, focus.top, focus.right, focus.bottom),
@@ -59,12 +67,15 @@ fun PageView(
         val pageH = page.height.toFloat()
         val margin = 12.dp.toPx()
 
-        // Camera in page pixels, and the scale that fits it on screen.
-        val camW = camera.width * pageW
-        val camH = camera.height * pageH
-        val scale = minOf((size.width - 2 * margin) / camW, (size.height - 2 * margin) / camH)
-        val camCentre = Offset(camera.center.x * pageW, camera.center.y * pageH)
-        val origin = Offset(size.width / 2 - camCentre.x * scale, size.height / 2 - camCentre.y * scale)
+        // The camera fitted on screen, with the reader's zoom on top.
+        val geometry = ZoomGeometry(
+            size.width, size.height, margin, pageW, pageH,
+            PanelRect(camera.left, camera.top, camera.right, camera.bottom), maxScale,
+        )
+        onGeometry?.invoke(geometry)
+        val placement = geometry.place(zoom)
+        val scale = placement.scale
+        val origin = Offset(placement.originX, placement.originY)
 
         /** Maps a 0..1 page rectangle to screen pixels. */
         fun toScreen(r: Rect) = Rect(
@@ -82,6 +93,19 @@ fun PageView(
             dstSize = IntSize((pageW * scale).roundToInt(), (pageH * scale).roundToInt()),
             filterQuality = FilterQuality.High,
         )
+
+        if (sharper != null && !zoom.isNone) {
+            val r = sharper.rect
+            val dst = toScreen(Rect(r.left, r.top, r.right, r.bottom))
+            drawImage(
+                image = sharper.image,
+                srcOffset = IntOffset.Zero,
+                srcSize = IntSize(sharper.image.width, sharper.image.height),
+                dstOffset = IntOffset(dst.left.roundToInt(), dst.top.roundToInt()),
+                dstSize = IntSize(dst.width.roundToInt(), dst.height.roundToInt()),
+                filterQuality = FilterQuality.High,
+            )
+        }
 
         if (dim > 0f) dimOutside(toScreen(camera), Color.Black.copy(alpha = dim))
 
