@@ -54,9 +54,16 @@ feature list, controls and roadmap.
   panel hit tests). `PanelEditSession` is the immutable state of an edit: working panels, selection, tool,
   ordering progress and undo history (capped at 50). Every action returns a new session.
 - `panels/BitmapGray.kt` shrinks a page to 800px on its long side and converts it to greyscale for detection.
+- `comic/ComicSource.kt` (pure, `ComicSourcesTest`): a `ComicSource` is a comic's bytes with random access
+  (`size`, positional `read`, `openChannel()` giving each reader its own `SeekableByteChannel` position).
+  `FileChannelSource` wraps a `FileChannel` (optionally deleting its file on close). `ComicSources` has
+  `canReadInPlace` (size known and matching the provider's, first and last byte readable: pipes fail),
+  `hash` (the comic id from a source) and `head`.
 - `comic/PageArchive.kt` (pure, JVM-tested in `PageArchivesTest`): the one archive layer, used by the reader
-  and the library. `PageArchives.open(file, workDir, pdf)` picks the format from the first bytes, never the
-  extension: zip → `ZipPageArchive` (`ZipFile`), RAR 4 → `RarPageArchive` (junrar 7.5.5, pure Java), 7z →
+  and the library. `PageArchives.open(source, workDir, pdf)` **takes over the source** (the archive closes
+  it, or it's closed if opening fails; a `File` overload wraps one). It picks the format from the first
+  bytes, never the extension: zip → `ZipPageArchive` (Commons Compress `ZipFile` over a channel), RAR 4 → `RarPageArchive` (junrar 7.5.5, pure Java, through its
+  own `VolumeManager` over the channel), 7z →
   `SevenZipPageArchive` (Commons Compress 1.27.1 `SevenZFile`, with XZ for Java 1.10 for LZMA/LZMA2), PDF →
   the `pdf` opener, and RAR 5 gets a clear `ComicFormatException`. Pages come out in `NaturalOrder` with junk
   (`__MACOSX`, dotfiles, ComicInfo.xml) skipped and `\` turned into `/`, except EPUBs (below).
@@ -67,13 +74,14 @@ feature list, controls and roadmap.
   parsers, and Android's and the JVM's parsers differ). Refused with a message: text books (more than half
   the spine documents show no image), DRM (a page image listed in `META-INF/encryption.xml`; obfuscated
   fonts alone are fine), and a missing OPF or empty spine.
-- PDF: drawing pages needs Android (`PdfRenderer`), so the pure layer takes a `PdfOpener` (`(File) ->
+- PDF: drawing pages needs Android (`PdfRenderer`), so the pure layer takes a `PdfOpener` (`(ComicSource) ->
   PageArchive`) and refuses PDFs without one; JVM tests pass fakes. Android code always passes
   `PdfPageArchive.opener` (`ComicArchive.open`, `Library.inspect`). `comic/PdfPageArchive.kt` is a
   `RenderedPageArchive`: `render(index, maxSide)` draws a page on white at the size asked for, which
   `ComicArchive.decodePage` uses directly; `readPage` gives a 1000px JPEG, used only for covers.
   `PdfRenderer` opens one page at a time, so both are `@Synchronized`. A password gives a SecurityException,
-  turned into a message.
+  turned into a message. A `DescriptorSource` (from `comic/ComicFiles.kt`) gives PdfRenderer a `dup()` of its
+  descriptor; a file-backed source opens the file; any other source is refused.
 - Solid archives (some RARs, nearly all 7z) can only be unpacked in archive order. `InOrderUnpacker` walks
   the archive once, writing each page to `workDir` as it passes, so every page is unpacked once and
   reading backwards is a file read; `workDir` is deleted on close. RAR uses it only for solid archives,
@@ -87,15 +95,26 @@ feature list, controls and roadmap.
   detail the page has than its decoded copy: 1 if full size, infinite for PDFs) and `renderRegion` (part
   of a page from the full-size image via `BitmapRegionDecoder`, or drawn by `PdfPageArchive.renderRegion`
   with a transform `Matrix`).
-- `comic/ComicImporter.kt` copies a `content://` Uri (a library comic or "Open with") to
-  `filesDir/library/current.cbz`, the single working copy (archive readers need a real file; the name is
-  historical and it may hold any supported format). It checks the file opens before replacing the previous
-  comic, and hashes while copying.
+- Reading in place vs copying. `comic/ComicFiles.kt` (Android) opens a `content://` Uri read-only as a
+  `DescriptorSource` (`AutoCloseInputStream(pfd).channel`), with **no copy**, if `canReadInPlace` says the
+  descriptor can seek. Otherwise (some cloud drives and file managers hand out pipes) it copies the comic to
+  `cacheDir/reading/<session>/` and the copy is deleted when the comic closes; folders left by killed runs
+  are deleted on the next start. `library/ComicOpener.kt` decides per path:
+  - **Library comics** (linked folders and single added comics): read in place through `ComicFiles`. The id
+    comes from the `library_files` row when the file's size and lastModified still match (no extra read);
+    otherwise the comic is hashed through the source.
+  - **"Open with"**: always copied, to `filesDir/opened/comic` (the one kept copy, hashed while copying and
+    checked to open before it replaces the last one), because the Uri's permission ends with the intent and
+    Continue reading needs the comic later. Opening a library comic deletes it.
+  - **Library scans** (`Library.inspect`): read in place through `ComicFiles` too.
+  - `ComicOpener.tidyUp` (run when the reader starts) moves 0.1.0's `filesDir/library/current.cbz` to the
+    kept copy (so Continue reading survives the update), and deletes old scratch folders.
+  `ReadingStore.lastBook` keeps the library Uri, if any, so Continue reading reopens in place.
 - `comic/ComicPages.kt` (pure): which entries are pages, which files are comics (`.cbz`, `.cbr`, `.cb7`, `.pdf`, `.epub`), titles
   from file names, and the comic id: the first 8 bytes of the SHA-256 of the whole file, so the same comic
   matches wherever it is. **Don't change the id scheme**: all reading data is keyed by it.
 - `comic/ComicInspector.kt` (pure, JVM-tested): gives a comic's id, page count and first page's bytes. It
-  copies the comic to a temp file while hashing, then opens it with `PageArchives`. **Don't use
+  hashes the source, then opens it with `PageArchives` (two reads, no copy). **Don't use
   `ZipInputStream`**: many CBZs store pages uncompressed with data descriptors, which a stream can't follow,
   and on Android it fails silently (an empty first entry, then nothing).
 - Test archives: `TestArchives` (test sources) builds CBZs, the data-descriptor CBZ above, RAR 4 archives
@@ -106,9 +125,9 @@ feature list, controls and roadmap.
   `samples/test-pages.cbr`, `.cb7`, `.pdf` and `.epub` were written with it. The `samples/` folder is also the
   androidTest assets, and `SampleComicsTest` checks every sample reads the same as the CBZ on the phone (PDF
   pages by shape and colour, since they're drawn rather than decoded).
-- `library/db/`: Room, `paneru.db` (version 2; `MIGRATION_1_2` is tested in `MigrationTest`). `books` (id,
-  title, direction or null if never chosen, page, panel, lastOpenedAt, pageCount), `page_layouts` (bookId +
-  pageIndex, the direction the panels were ordered for), `layout_panels` (bookId + pageIndex + position, rect
+- `library/db/`: Room, `paneru.db` (version 3; each migration is tested in `MigrationTest`). `books` (id,
+  title, direction or null if never chosen, page, panel, lastOpenedAt, pageCount, hideWhenFound), `page_layouts` (bookId +
+  pageIndex, the direction the panels were ordered for, editedAt: 0 for edits before version 3), `layout_panels` (bookId + pageIndex + position, rect
   in columns x0/y0/x1/y1, since LEFT and RIGHT are SQL keywords), `folders` (tree Uri, name) and
   `library_files` (document Uri, folderUri or null for a single added comic, name, size, lastModified,
   bookId or null when not a readable comic, hidden). Deleting a folder cascades to its files; books are
@@ -123,17 +142,29 @@ feature list, controls and roadmap.
   repair them; an empty cover file marks one that can't have a cover), and which files are gone. Each new file is
   read once by `ComicInspector`. Scans run one at a time in the Library's own app-wide scope, and book rows go
   through `BookStore.withLock` so they come after the pre-Room import. Removing a comic hides folder files
-  (`hidden`, kept across scans) and forgets single files.
+  (`hidden`, kept across scans) and forgets single files. A new file of a book with `hideWhenFound` (set by
+  a restore) starts hidden, and the flag is cleared.
+- Backup and restore. `library/backup/` is pure (JVM-tested): `Json` (a small reader and writer; org.json is
+  stubbed in JVM tests and no serialisation library was added), `BackupFormat` (the `Backup` model, built
+  from all the rows by `fromRows`; `write`; `parse`, which checks the whole file first: not a backup, a newer
+  `format`, or any bad field refuses it with a message) and `BackupMerge` (the merge rules: the more recently
+  read position wins; a page edited on both sides keeps the later `editedAt`, a tie keeps the phone's;
+  comics not in the library are kept for later; removed comics get `hideWhenFound`). `LibraryDao.restore`
+  plans and writes in one ``. `library/Backups.kt` (in `AppContainer`) does the file I/O through
+  the pickers in MainActivity, restores the view settings into `ReadingStore`, and keeps the backup's
+  folders that aren't linked here (`ReadingStore.foldersToRelink`) for the home screen's re-link card.
+  **Bump `BackupFormat.VERSION`** only for changes old versions can't read; new optional fields are ignored by
+  older readers. A new per-comic field should go in the backup too.
 - `PaneruApp.kt`: the Application and `AppContainer`, a small hand-rolled container holding the database,
-  `ReadingStore`, `BookStore` and `Library`. ViewModels get it with `app.container`.
+  `ReadingStore`, `BookStore`, `Library`, `ComicOpener` and `Backups`. ViewModels get it with `app.container`.
 - `library/BookStore.kt`: the repository for everything per comic. Every call goes through one Mutex, so
   writes land in the order they were asked for, and the first call imports data from before Room.
   `SavedLayout` keeps panels in the order they were edited for and re-sorts with `ReadingOrder` when the
   comic is read the other way. Zero or one panel means the page is shown whole.
 - `library/ReadingStore.kt`: SharedPreferences, app-wide settings only: the comic kept for "Continue
-  reading" (id + title), `wasReading` (set while a comic is open; if the app restarts with it set, the
+  reading" (id, title, and its library Uri if it has one), `wasReading` (set while a comic is open; if the app restarts with it set, the
   ViewModel reopens the comic), the last-used direction (the default for new comics), the whole-pages and
-  outlines settings, and `importedToRoom`.
+  outlines settings, the folders to link again after a restore, and `importedToRoom`.
 - Pre-Room data import: `LegacyImport` (pure, JVM-tested) turns the old per-comic prefs keys (`rtl_`,
   `page_`, `panel_` + id) and the old `filesDir/layouts/<bookId>.txt` files (read by `LegacyLayoutFiles`)
   into rows. `LegacyStorage` does the reading on the phone. `BookStore` inserts the rows in one transaction,
@@ -147,8 +178,8 @@ feature list, controls and roadmap.
   identical to the detector's removes the page's saved layout. Position and direction writes failing are
   only logged (tag `Paneru`); a failed layout save shows an error.
 - `home/`: `LibraryViewModel` (library state, scan on start) and `HomeScreen` (cover grid with progress,
-  Add menu, Folders dialog, long-press to remove, an empty-library welcome). Opening goes through
-  `ReaderViewModel.openFromLibrary`, which reuses the working copy if it's already that comic.
+  Add menu, Folders dialog, the ⋮ menu with backup and restore, the re-link card, long-press to remove, an
+  empty-library welcome). Opening goes through `ReaderViewModel.openFromLibrary` (`ComicOpener.fromLibrary`).
   "Continue reading" only shows for a last comic that isn't in the library.
 - `reader/PageView.kt`: a Canvas "camera". `focus` (a `PanelRect`) is animated with `animateRectAsState`
   and fitted to the screen; the reader's `Zoom` goes on top through `ZoomGeometry` (`Zoom.None` draws

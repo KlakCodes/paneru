@@ -46,6 +46,11 @@ with a development key; see [CHANGELOG.md](CHANGELOG.md) for what each one bring
 - **Remembers where you were:** the page and panel in each comic, each comic's reading direction, and your
   view settings. Close the app mid-comic and it reopens there. Comics are recognised by their contents, so
   a renamed or moved comic, or the same comic in two folders, keeps one reading position.
+- **Opens big comics quickly.** Comics in the library are read straight from where they are, a page at a
+  time, so a 500 MB comic starts about as fast as a small one.
+- **Back up and restore** your places, reading directions, edited panels and settings to a small file
+  you keep wherever you like. Restoring adds the backup to what's on the phone (the more recently read
+  place wins), and offers to link your folders again.
 
 ### Library
 
@@ -57,6 +62,8 @@ with a development key; see [CHANGELOG.md](CHANGELOG.md) for what each one bring
 | Remove a comic | Long-press its cover. Your place in it is kept and the file isn't deleted. |
 | Look for new comics | The refresh button at the top (it also happens when the app starts). |
 | Unlink a folder | The folder button at the top, then **Unlink**. |
+| Back up | **⋮ → Back up reading data**, then choose where to save the file. Keep a copy off the phone. |
+| Restore | **⋮ → Restore from backup**, then pick a backup file. Link your folders again if asked. |
 
 ### Controls
 
@@ -163,8 +170,10 @@ pages.
 - **Overlapping panels** (one panel's corner drawn over another, with no gutter between them) are found as
   one panel.
 - **Borderless art on a white background** can be over- or under-split.
-- **Opening a comic copies it** into the app's storage first (one comic at a time; the reader needs a real
-  file), so a large comic takes a moment to open. Reopening the comic you were last reading skips the copy.
+- **Some storage apps can't be read in place** (a few cloud drives and file managers only hand over a
+  stream). Comics from those are copied into the app's cache while open, so a large one takes a moment
+  to open; the copy is deleted when you close it. Comics opened with "Open with" from a file manager are
+  always copied, so Continue reading can reopen them later.
 - **The first scan of a big folder takes a while:** each new comic is read once, all the way through, to
   recognise it and make its cover. Later scans only read new or changed files.
 - Only `.cbz`, `.cbr`, `.cb7`, `.pdf` and `.epub` files are picked up from folders. Comics on cloud drives can be slow, or may not appear,
@@ -175,7 +184,8 @@ pages.
   linked folder); they appear under **Continue reading** until you open another comic.
 - Detection results aren't saved: pages without hand edits are detected again each time they're opened
   (it's fast). Positions, directions and hand-edited layouts are kept in a database in the app's storage,
-  so they go if the app is uninstalled or its storage is cleared, and they aren't synced or exported yet.
+  so they go if the app is uninstalled or its storage is cleared: make a backup (**⋮ → Back up reading data**)
+  and keep it off the phone. Backups aren't made automatically, and nothing is synced between devices.
 - **Swipes from the very edge of the screen don't turn the page.** With gesture navigation, a swipe in
   from the left or right edge is Android's Back (which leaves the zoom or closes the comic), and a swipe from the top or
   bottom edge brings in the system bars. Start a page-turning swipe a little way in from the edge. Taps
@@ -200,10 +210,12 @@ app/src/main/java/com/klakcodes/paneru/
 │                            PdfPageArchive: PdfRenderer;
 │                            ComicArchive decodes or draws pages),
 │                            one-pass reading for the library (ComicInspector),
-│                            copying a comic in to read it (ComicImporter), page rules (ComicPages), NaturalOrder
+│                            ComicSource (random access, read in place), ComicFiles (opening content Uris),
+│                            page rules (ComicPages), NaturalOrder
 ├── library/                 BookStore (per-comic data in Room: position, direction, edited panels),
-│   │                        Library (linked folders, scanning, covers), ReadingStore (app settings),
-│   │                        the one-time import from pre-Room storage
+│   │                        Library (linked folders, scanning, covers), ComicOpener (which comic to open, and how),
+│   │                        Backups, ReadingStore (app settings), the one-time import from pre-Room storage
+│   ├── backup/              The backup file (JSON) and the restore merge rules (pure Kotlin)
 │   └── db/                  Room database, entities and DAO
 ├── panels/                  PanelDetector, ReadingOrder, PanelEdits and PanelEditSession (all pure Kotlin),
 │                            and Bitmap → greyscale conversion
