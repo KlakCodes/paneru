@@ -32,7 +32,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileNotFoundException
-import java.util.zip.ZipException
 
 /**
  * The comic library: folders the reader linked (read in place, never copied or changed) and comics added
@@ -137,7 +136,7 @@ class Library(
                     continue
                 }
                 val existing = dao.filesIn(folder.uri)
-                val plan = LibraryScan.plan(existing, found)
+                val plan = LibraryScan.plan(existing, found, hasCover = { coverFile(it).exists() })
                 if (plan.remove.isNotEmpty()) dao.deleteFiles(plan.remove)
                 val known = existing.associateBy { it.uri }
                 plan.inspect.forEach { work += Triple(it, folder.uri, known[it.uri]) }
@@ -149,7 +148,8 @@ class Library(
                         dao.deleteFiles(listOf(file.uri))
                         releasePermission(Uri.parse(file.uri))
                     }
-                    now.size != file.size || now.lastModified != file.lastModified -> work += Triple(now, null, file)
+                    now.size != file.size || now.lastModified != file.lastModified ||
+                        (file.bookId != null && !coverFile(file.bookId).exists()) -> work += Triple(now, null, file)
                 }
             }
 
@@ -179,24 +179,15 @@ class Library(
         val inspection = inspect(uri)
         if (inspection.pageCount == 0) return null
         books.withLock { it.scanned(inspection.id, ComicPages.titleFromFileName(name), inspection.pageCount) }
-        inspection.cover?.let { saveCover(inspection.id, it) }
+        saveCover(inspection.id, inspection.cover)
         return inspection.id
     }
 
-    private fun inspect(uri: Uri): ComicInspector.Inspection = try {
-        (resolver.openInputStream(uri) ?: throw FileNotFoundException(uri.toString()))
-            .buffered(256 * 1024)
-            .use(ComicInspector::inspect)
-    } catch (e: ZipException) {
-        // Some zips can't be read as a stream: copy this one to a temporary file and read it from there.
-        val tmp = File.createTempFile("inspect", ".cbz", app.cacheDir)
-        try {
-            (resolver.openInputStream(uri) ?: throw FileNotFoundException(uri.toString())).use { input ->
-                tmp.outputStream().use { input.copyTo(it) }
-            }
-            ComicInspector.inspectFile(tmp)
-        } finally {
-            tmp.delete()
+    /** Reads a comic through a temporary copy in the cache (deleted straight after), since ZipFile needs a real file. */
+    private fun inspect(uri: Uri): ComicInspector.Inspection {
+        val scratch = File.createTempFile("inspect", ".cbz", app.cacheDir)
+        return (resolver.openInputStream(uri) ?: throw FileNotFoundException(uri.toString())).use { input ->
+            ComicInspector.inspect(input, scratch)
         }
     }
 
@@ -204,30 +195,46 @@ class Library(
 
     fun coverFile(bookId: String) = File(coverDir, "$bookId.jpg")
 
-    /** The cover for a comic, or null if it has none yet. Call from a background thread. */
+    /** Goes up by one whenever a cover is saved, so the grid knows to look again. */
+    private val _coverVersion = MutableStateFlow(0)
+    val coverVersion: StateFlow<Int> = _coverVersion.asStateFlow()
+
+    /** The cover for a comic, or null if it has none (yet). Call from a background thread. */
     fun loadCover(bookId: String): Bitmap? {
         covers.get(bookId)?.let { return it }
         val file = coverFile(bookId)
-        if (!file.exists()) return null
+        if (!file.exists() || file.length() == 0L) return null // missing, or marked as impossible
         return BitmapFactory.decodeFile(file.path)?.also { covers.put(bookId, it) }
     }
 
-    private fun saveCover(bookId: String, image: ByteArray) {
+    private fun saveCover(bookId: String, image: ByteArray?) {
         val file = coverFile(bookId)
-        if (file.exists()) return // same id, same contents: the cover can't have changed
+        if (file.length() > 0) return // same id, same contents: the cover can't have changed
+        coverDir.mkdirs()
+        val thumb = image?.let(::thumbnail)
+        val tmp = File(coverDir, "$bookId.tmp")
+        if (thumb == null) {
+            // Leave an empty marker, so scans don't keep re-reading a comic whose first page can't be shown.
+            Log.w(TAG, "No cover for $bookId: its first page couldn't be decoded")
+            tmp.writeBytes(ByteArray(0))
+        } else {
+            tmp.outputStream().use { thumb.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+        }
+        if (!tmp.renameTo(file)) tmp.delete()
+        _coverVersion.update { it + 1 }
+    }
+
+    /** The page shrunk to [COVER_WIDTH] wide, or null if it can't be decoded. */
+    private fun thumbnail(image: ByteArray): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(image, 0, image.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         var sample = 1
         while (bounds.outWidth / (sample * 2) >= COVER_WIDTH) sample *= 2
         val decoded = BitmapFactory.decodeByteArray(image, 0, image.size, BitmapFactory.Options().apply { inSampleSize = sample })
-            ?: return
+            ?: return null
         val height = (decoded.height.toLong() * COVER_WIDTH / decoded.width).toInt().coerceAtLeast(1)
-        val thumb = if (decoded.width > COVER_WIDTH) Bitmap.createScaledBitmap(decoded, COVER_WIDTH, height, true) else decoded
-        coverDir.mkdirs()
-        val tmp = File(coverDir, "$bookId.tmp")
-        tmp.outputStream().use { thumb.compress(Bitmap.CompressFormat.JPEG, 85, it) }
-        tmp.renameTo(file)
+        return if (decoded.width > COVER_WIDTH) Bitmap.createScaledBitmap(decoded, COVER_WIDTH, height, true) else decoded
     }
 
     // --- Storage Access Framework helpers ---

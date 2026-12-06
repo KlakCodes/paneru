@@ -24,6 +24,8 @@ data class LibraryState(
     val folders: List<FolderEntity> = emptyList(),
     val scanning: Library.ScanProgress? = null,
     val problem: String? = null,
+    /** Changes when covers are added, so tiles without one look again. */
+    val coverVersion: Int = 0,
 )
 
 /** The home screen's library: the comics, the linked folders and scan progress. The work happens in [Library]. */
@@ -32,8 +34,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private val library = app.container.library
 
     val state: StateFlow<LibraryState> =
-        combine(library.items, library.folders, library.scanning, library.problem) { items, folders, scanning, problem ->
-            LibraryState(loaded = true, items = items, folders = folders, scanning = scanning, problem = problem)
+        combine(library.items, library.folders, library.scanning, library.problem, library.coverVersion) { items, folders, scanning, problem, covers ->
+            LibraryState(loaded = true, items = items, folders = folders, scanning = scanning, problem = problem, coverVersion = covers)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryState())
 
     init {

@@ -11,14 +11,15 @@ object LibraryScan {
     /** A comic file as the folder listing reports it. [uri] is its document Uri as a string. */
     data class Found(val uri: String, val name: String, val size: Long, val lastModified: Long)
 
-    /** [inspect]: new or changed files, which need reading. [remove]: known files that are gone. */
+    /** [inspect]: new or changed files, and comics without a cover, which need reading. [remove]: known files that are gone. */
     data class Plan(val inspect: List<Found>, val remove: List<String>)
 
-    fun plan(existing: List<LibraryFileEntity>, found: List<Found>): Plan {
+    /** @param hasCover whether a comic already has its cover (or a marker saying it can't have one). */
+    fun plan(existing: List<LibraryFileEntity>, found: List<Found>, hasCover: (String) -> Boolean = { true }): Plan {
         val known = existing.associateBy { it.uri }
         val inspect = found.filter { f ->
             val e = known[f.uri]
-            e == null || e.size != f.size || e.lastModified != f.lastModified
+            e == null || e.size != f.size || e.lastModified != f.lastModified || (e.bookId != null && !hasCover(e.bookId))
         }
         val foundUris = found.mapTo(HashSet()) { it.uri }
         return Plan(inspect, existing.filter { it.uri !in foundUris }.map { it.uri })

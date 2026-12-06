@@ -261,7 +261,7 @@ private fun LibraryGrid(
             }
         }
         items(library.items, key = { it.bookId }) { item ->
-            ComicTile(item, loadCover, onClick = { actions.onOpen(item) }, onLongClick = { onLongPress(item) })
+            ComicTile(item, library.coverVersion, loadCover, onClick = { actions.onOpen(item) }, onLongClick = { onLongPress(item) })
         }
     }
 }
@@ -270,11 +270,13 @@ private fun LibraryGrid(
 @Composable
 private fun ComicTile(
     item: LibraryItem,
+    coverVersion: Int,
     loadCover: suspend (String) -> ImageBitmap?,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
-    val cover by produceState<ImageBitmap?>(null, item.bookId) { value = loadCover(item.bookId) }
+    // Loaded covers come from a memory cache, so looking again when coverVersion changes is cheap.
+    val cover by produceState<ImageBitmap?>(null, item.bookId, coverVersion) { value = loadCover(item.bookId) }
     val opened = item.lastOpenedAt > 0
     val progressText = when {
         !opened -> "Not started"

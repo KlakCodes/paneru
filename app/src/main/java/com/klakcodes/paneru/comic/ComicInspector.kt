@@ -2,14 +2,16 @@ package com.klakcodes.paneru.comic
 
 import java.io.File
 import java.io.InputStream
-import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.zip.ZipFile
-import java.util.zip.ZipInputStream
 
 /**
  * Reads a CBZ once to learn what the library needs: its id, how many pages it has, and the first page's
  * image (for the cover). Pure Kotlin (java.util.zip), so it runs in plain JVM unit tests.
+ *
+ * It reads the archive with [ZipFile], through the zip's own index, exactly as the reader does. Streaming
+ * with ZipInputStream is not used: many CBZs store pages uncompressed with the sizes after the data, which
+ * a stream can't follow, and on Android it fails silently (an empty first page and nothing after it).
  */
 object ComicInspector {
 
@@ -17,50 +19,46 @@ object ComicInspector {
     class Inspection(val id: String, val pageCount: Int, val coverName: String?, val cover: ByteArray?)
 
     /**
-     * Streams the whole of [input] (a CBZ) in one pass, without needing a real file. Some zips can't be read
-     * as a stream (stored entries with data descriptors): then this throws a ZipException, and the caller can
-     * copy the file and use [inspectFile] instead.
+     * Copies [input] to [scratch] (hashing it on the way) and inspects the copy. [scratch] is overwritten,
+     * and deleted afterwards. Use it for comics that aren't real files, like content Uris.
      */
-    fun inspect(input: InputStream): Inspection {
-        val digest = MessageDigest.getInstance("SHA-256")
-        val hashed = DigestInputStream(input, digest)
-        var pages = 0
-        var coverName: String? = null
-        var cover: ByteArray? = null
-        val zip = ZipInputStream(hashed)
-        while (true) {
-            val entry = zip.nextEntry ?: break
-            if (entry.isDirectory || !ComicPages.isPageImage(entry.name)) continue
-            pages++
-            // Keep only the first page in reading order, so memory holds one image at most.
-            val best = coverName
-            if (best == null || NaturalOrder.compare(entry.name, best) < 0) {
-                coverName = entry.name
-                cover = zip.readBytes()
-            }
+    fun inspect(input: InputStream, scratch: File): Inspection {
+        try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            scratch.outputStream().use { out -> copyHashing(input, digest) { buffer, n -> out.write(buffer, 0, n) } }
+            return readPages(scratch, ComicPages.idFromSha256(digest.digest()))
+        } finally {
+            scratch.delete()
         }
-        // The zip reader stops before the archive's index: read the rest, so the id covers the whole file.
-        val buffer = ByteArray(64 * 1024)
-        while (hashed.read(buffer) != -1) Unit
-        return Inspection(ComicPages.idFromSha256(digest.digest()), pages, coverName, cover)
     }
 
-    /** Same as [inspect], for a comic that's already a real file. Works for any zip. */
+    /** Inspects a comic that's already a real file. */
     fun inspectFile(file: File): Inspection {
         val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input ->
-            val buffer = ByteArray(64 * 1024)
-            while (true) {
-                val n = input.read(buffer)
-                if (n == -1) break
-                digest.update(buffer, 0, n)
-            }
+        file.inputStream().use { copyHashing(it, digest) { _, _ -> } }
+        return readPages(file, ComicPages.idFromSha256(digest.digest()))
+    }
+
+    private fun readPages(file: File, id: String): Inspection {
+        val zip = try {
+            ZipFile(file)
+        } catch (e: Exception) {
+            return Inspection(id, 0, null, null) // not a zip at all (a RAR named .cbz, say)
         }
-        val id = ComicPages.idFromSha256(digest.digest())
-        return ZipFile(file).use { zip ->
+        return zip.use {
             val pages = zip.entries().asSequence().filter { !it.isDirectory && ComicPages.isPageImage(it.name) }.toList()
             val first = pages.minWithOrNull(compareBy(NaturalOrder) { it.name })
-            Inspection(id, pages.size, first?.name, first?.let { e -> zip.getInputStream(e).use { it.readBytes() } })
+            Inspection(id, pages.size, first?.name, first?.let { e -> zip.getInputStream(e).use { s -> s.readBytes() } })
+        }
+    }
+
+    private inline fun copyHashing(input: InputStream, digest: MessageDigest, sink: (ByteArray, Int) -> Unit) {
+        val buffer = ByteArray(256 * 1024)
+        while (true) {
+            val n = input.read(buffer)
+            if (n == -1) break
+            digest.update(buffer, 0, n)
+            sink(buffer, n)
         }
     }
 }

@@ -27,6 +27,18 @@ class LibraryScanTest {
     }
 
     @Test
+    fun `an unchanged comic without a cover is read again`() {
+        val plan = LibraryScan.plan(listOf(row("a"), row("b")), listOf(found("a"), found("b")), hasCover = { it == "id-a" })
+        assertEquals(listOf(found("b")), plan.inspect)
+    }
+
+    @Test
+    fun `a file that isn't a comic isn't read again just for lacking a cover`() {
+        val notComic = row("x").copy(bookId = null)
+        assertTrue(LibraryScan.plan(listOf(notComic), listOf(found("x")), hasCover = { false }).inspect.isEmpty())
+    }
+
+    @Test
     fun `files no longer in the folder are forgotten`() {
         val plan = LibraryScan.plan(listOf(row("a"), row("gone")), listOf(found("a")))
         assertEquals(listOf("gone"), plan.remove)
