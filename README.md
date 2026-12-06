@@ -18,6 +18,9 @@ plain Kotlin.
 - **Whole-page mode**, and a **"Show detected panels"** overlay that draws numbered boxes, so you can see
   what the detector found.
 - Splash pages, and pages where nothing useful is found, are shown whole.
+- **Fix detection by hand** with **Edit panels**: split, merge, add, delete, move, resize and reorder the
+  panels on a page. Fixes are saved per page of each comic and used from then on, also after a restart.
+  The page line in the bottom bar ends in "· edited" on pages you've fixed.
 - **Remembers where you were:** the page and panel in each comic, each comic's reading direction, and your
   view settings. Close the app mid-comic and it reopens there; from the home screen, **Continue reading**
   goes back to the last comic.
@@ -30,6 +33,28 @@ plain Kotlin.
 | Tap left third / swipe right | Previous | Next |
 | Tap the middle | Show or hide the controls | Same |
 | Back | Close the comic | Same |
+
+### Editing panels
+
+Show the controls (tap the middle), then tap **Edit panels**. The whole page appears with each panel
+outlined and numbered in reading order.
+
+| To | Do this |
+| --- | --- |
+| Select a panel | Tap it. Tap empty page to clear the selection. |
+| Select several | Long-press each extra panel (long-press again to take one out). |
+| Move or resize | Drag inside the selected panel to move it, or drag one of its eight handles. |
+| Add a panel | **Add**, then drag on the page. |
+| Split a panel | Select it, pick **Split across** or **Split down**, then tap where to cut. |
+| Merge | Select two or more panels, then **Merge**. They become one box around all of them. |
+| Delete | Select panels, then **Delete**. |
+| Change the order | **Order**, then tap the panels in the order they're read. **Auto order** sorts them for you (rows first, right to left in manga mode). |
+| Go back | **Undo** steps back one change at a time. **Reset** goes back to what the detector found. |
+| Finish | **Save**, or **Cancel** / Back (it asks before throwing away changes). |
+
+Panels smaller than about 3% of the page's width or height are ignored. A page saved with no panels, or
+just one, is shown whole. Saving a page that matches what the detector found turns it back into an
+automatic page.
 
 ## Getting started
 
@@ -68,11 +93,17 @@ pages.
 
 - **Only CBZ so far.** CBR, CB7 and PDF are recognised and give a clear message.
 - **A speech bubble or piece of art that crosses a gutter** joins the panels on either side of it into one.
-  This is the most common failure on real comics.
+  This is the most common failure on real comics. Fix it with **Edit panels → Split**.
 - **Borderless art on a white background** can be over- or under-split.
 - Only the most recent comic is kept in the app. Positions and reading direction are remembered for every
   comic, so reopening an older one from the picker still picks up where you left it.
-- Detection results aren't saved yet: pages are detected again each time they're opened (it's fast).
+- Detection results aren't saved: pages without hand edits are detected again each time they're opened
+  (it's fast). Hand-edited layouts are saved as small text files in the app's storage, so they go if the app
+  is uninstalled or its storage is cleared, and they aren't synced or exported yet.
+- **Edit panels works on one page at a time** and on whole rectangles only: no slanted or polygon panels,
+  no zooming while editing, and only one panel can be moved at a time.
+- Panels are edited for the current reading direction. If you switch a comic between Western and manga
+  after editing, the edited panels are kept but put back in automatic order for the new direction.
 
 ## Project layout
 
@@ -80,9 +111,11 @@ pages.
 app/src/main/java/com/klakcodes/paneru/
 ├── MainActivity.kt          Picker, "Open with" intent, switches between home and reader
 ├── comic/                   CBZ reading (ComicArchive), copying picked files (ComicImporter), NaturalOrder sort
-├── panels/                  PanelDetector (pure Kotlin) and Bitmap → greyscale conversion
+├── library/                 ReadingStore (positions, settings) and LayoutStore (hand-edited layouts)
+├── panels/                  PanelDetector, ReadingOrder, PanelEdits and PanelEditSession (all pure Kotlin),
+│                            and Bitmap → greyscale conversion
 ├── reader/                  ReaderViewModel (state, navigation, caching), ReaderScreen (gestures, bars),
-│                            PageView (the animated camera, spotlight and outlines)
+│                            PageView (the animated camera, spotlight and outlines), EditPanelsScreen
 ├── home/                    The start screen
 └── ui/theme/                Dark Material 3 theme with dynamic colour
 art/                         The app icon as an SVG and the 512px Play Store image
@@ -91,8 +124,8 @@ samples/test-pages.cbz       Five generated pages: a grid, mixed rows, slanted m
 
 ## Roadmap
 
-- **Milestone 2: fixing mistakes.** Edit panels by hand on a page: split, merge, redraw or reorder. Save the
-  layouts and reading direction per book (Room).
+- **Milestone 2: fixing mistakes.** ~~Edit panels by hand on a page: split, merge, redraw or reorder.~~ Done,
+  saved as text files for now. Still to do: move layouts and reading direction per book to Room.
 - **Milestone 3: formats and library.** CBR (junrar), CB7, PDF (PdfRenderer), EPUB comics; a library grid
   with covers and reading progress.
 - **Milestone 4: smarter detection.** Handle speech bubbles that cross gutters. Optionally add an on-device
