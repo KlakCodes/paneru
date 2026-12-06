@@ -1,7 +1,14 @@
 package com.klakcodes.paneru.reader
 
 import androidx.activity.compose.BackHandler
+import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -42,6 +49,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import com.klakcodes.paneru.R
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.klakcodes.paneru.panels.PanelRect
 import com.klakcodes.paneru.panels.ReadingDirection
@@ -49,6 +57,16 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val BarColour = Color(0xE6141218)
+
+/** Everything one page needs to draw itself, so a page sliding out keeps showing what it showed. */
+private data class PageFrame(
+    val book: String,
+    val pageIndex: Int,
+    val page: Bitmap,
+    val focus: PanelRect,
+    val spotlight: Boolean,
+    val outlines: List<PanelRect>?,
+)
 
 @Composable
 fun ReaderScreen(state: ReaderState, viewModel: ReaderViewModel) {
@@ -92,15 +110,42 @@ fun ReaderScreen(state: ReaderState, viewModel: ReaderViewModel) {
         val page = state.page
         val layout = state.layout
         if (page != null && layout != null) {
-            val image = remember(page) { page.asImageBitmap() }
             val inPanels = state.mode == ViewMode.Panels && !layout.isFullPage
-            PageView(
-                page = image,
+            val frame = PageFrame(
+                book = state.title,
+                pageIndex = state.pageIndex,
+                page = page,
                 focus = if (inPanels) layout.panels[state.panelIndex.coerceIn(layout.panels.indices)] else PanelRect.FullPage,
                 spotlight = inPanels,
                 outlines = if (state.showOutlines && !layout.isFullPage) layout.panels else null,
-                modifier = Modifier.fillMaxSize(),
             )
+            // Each page gets its own PageView, so the camera only glides between panels on the
+            // same page. Moving to another page slides the pages sideways instead, and the new
+            // page's camera starts on its first panel (or its last, when going back).
+            AnimatedContent(
+                targetState = frame,
+                contentKey = { it.book to it.pageIndex },
+                transitionSpec = {
+                    val forward = targetState.pageIndex >= initialState.pageIndex
+                    // The new page comes from the side the reader is heading towards:
+                    // the right in Western comics, the left in manga.
+                    val fromRight = forward != rtl
+                    val spec = tween<IntOffset>(durationMillis = 300, easing = FastOutSlowInEasing)
+                    slideInHorizontally(spec) { width -> if (fromRight) width else -width } togetherWith
+                        slideOutHorizontally(spec) { width -> if (fromRight) -width else width }
+                },
+                label = "page turn",
+                modifier = Modifier.fillMaxSize(),
+            ) { f ->
+                val image = remember(f.page) { f.page.asImageBitmap() }
+                PageView(
+                    page = image,
+                    focus = f.focus,
+                    spotlight = f.spotlight,
+                    outlines = f.outlines,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
 
         if (state.loading && page == null) {

@@ -40,6 +40,9 @@ feature list, controls and roadmap.
   and fitted to the screen. The spotlight dims everything outside the camera. Optional numbered outlines.
 - `reader/ReaderScreen.kt`: tap zones (outer 30%), horizontal swipes, and fading top and bottom bars. In
   manga mode the directions are swapped.
+  Pages are shown through `AnimatedContent` keyed by (book, page): moving to another page slides the pages
+  sideways (from the right in LTR, from the left in RTL), and each page has its own `PageView`, so the
+  camera only glides between panels on the same page.
 
 ## Conventions
 
