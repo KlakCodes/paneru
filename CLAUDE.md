@@ -178,6 +178,24 @@ feature list, controls and roadmap.
   the camera) on any panel or page change; a second `BackHandler` resets zoom before Back closes. When
   the zoom rests (`restCount`), ReaderScreen asks `ReaderViewModel.renderSharper` for the visible area,
   only if the page bitmap is being enlarged and `pageDetail` > 1.
+- Full screen: all of it is in `reader/FullScreen.kt`. `FullScreenReading(showSystemBars)` is called at
+  the top of `ReaderScreen` (before the Edit panels branch, so it stays composed while editing), with
+  `showControls && editor == null`. It uses `WindowInsetsControllerCompat` (never `systemUiVisibility`):
+  hides `systemBars()` with `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`, light bar icons, and a dark
+  navigation bar colour below Android 15. It re-applies the hidden state on window focus (dialogs,
+  keyboard, sheets) and `ON_RESUME` (other apps, screen off), and on dispose (comic closed) puts back the
+  behaviour, icon appearance and colour that `enableEdgeToEdge` set, except while rotating. MainActivity
+  calls `window.drawIntoShortEdgeCutouts()` after `enableEdgeToEdge()` (which already sets short edges or
+  always on newer versions; this only upgrades `DEFAULT`).
+- Insets in the reader: controls over the page (reader bars, Edit panels' page and toolbar) pad with
+  `WindowInsets.controlsOverPage` = `safeDrawing` ∪ `systemBarsIgnoringVisibility`, so they don't jump
+  as the bars come and go and a briefly swiped-in bar never covers them. `PageView` passes
+  `WindowInsets.displayCutout` to `ZoomGeometry` as `EdgeInsets` (`safe`): the camera fit, zoom-out
+  limit and pan limits use the area clear of the cutout; the page may still draw under it.
+- Gesture insets: `readerGestures` gets `edgeZones` = `systemGestures` ∪ `systemBarsIgnoringVisibility`.
+  A one-finger drag whose down is inside them neither swipes nor pans (it's the system's Back, or a bar
+  swipe-in; when Back pilfers the pointers Compose ends the gesture, which must not count as a swipe).
+  Taps, double taps and pinches there are unaffected. No `setSystemGestureExclusionRects`.
 - `reader/EditPanelsScreen.kt`: "Edit panels". The whole page fitted to the screen, numbered outlines
   (the shared `drawPanelOutline` from PageView), handles on a single selected panel (48dp touch targets),
   and a wrapping toolbar. Only transient gesture state (the drag in progress) lives in the composable.

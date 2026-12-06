@@ -25,6 +25,9 @@ detection is plain Kotlin.
 - **Panel-by-panel reading.** The view pans and zooms to each panel in turn, and dims the rest of the page.
   The last panel on a page leads to the first panel on the next.
 - **Manga mode** (right to left): reverses panel order and swaps tap and swipe directions.
+- **Full screen while reading.** The status and navigation bars are hidden while a comic is open (Edit
+  panels too), and come back with the reader's controls. Pages and panels are fitted clear of the
+  camera hole or notch, while the dark background fills the whole screen.
 - **Pinch to zoom** for a closer look at small lettering or detail, or (in panel-by-panel mode) to see
   more of the page around a panel. Up to 5x, drag to look around, double-tap to zoom in or back out.
   Moving to another panel or page glides back to the normal view.
@@ -55,7 +58,8 @@ detection is plain Kotlin.
 | --- | --- | --- |
 | Tap right third / swipe left | Next | Previous |
 | Tap left third / swipe right | Previous | Next |
-| Tap the middle | Show or hide the controls | Same |
+| Tap the middle | Show or hide the controls (and the status and navigation bars with them) | Same |
+| Swipe in from the top or bottom edge | Show the status and navigation bars briefly, over the page | Same |
 | Zoom | Pinch, or double-tap the middle. While zoomed, drag with one finger to look around; double-tap again to go back | Same |
 | Back | Close the comic (when zoomed, back to the normal view first) | Same |
 
@@ -166,6 +170,10 @@ pages.
 - Detection results aren't saved: pages without hand edits are detected again each time they're opened
   (it's fast). Positions, directions and hand-edited layouts are kept in a database in the app's storage,
   so they go if the app is uninstalled or its storage is cleared, and they aren't synced or exported yet.
+- **Swipes from the very edge of the screen don't turn the page.** With gesture navigation, a swipe in
+  from the left or right edge is Android's Back (which leaves the zoom or closes the comic), and a swipe from the top or
+  bottom edge brings in the system bars. Start a page-turning swipe a little way in from the edge. Taps
+  right at the edge still work.
 - **Zoom isn't kept:** it goes back to normal on the next panel or page, and when the screen rotates.
   Zooming goes as far as 5x, or less on low-resolution pages (no more than 4 screen pixels for each
   pixel of the page image, but always at least 2x), so they don't go blurry. A page is never sharper than its image: deep zoom
@@ -194,6 +202,7 @@ app/src/main/java/com/klakcodes/paneru/
 ├── panels/                  PanelDetector, ReadingOrder, PanelEdits and PanelEditSession (all pure Kotlin),
 │                            and Bitmap → greyscale conversion
 ├── reader/                  ReaderViewModel (state, navigation, caching), ReaderScreen (bars), ReaderGestures,
+│                            FullScreen (hiding the system bars while reading),
 │                            ReaderZoom and ZoomGeometry (pinch-to-zoom; the maths is pure Kotlin),
 │                            PageView (the animated camera, spotlight and outlines), EditPanelsScreen
 ├── home/                    The library screen (cover grid) and its LibraryViewModel
