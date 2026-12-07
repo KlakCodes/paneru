@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -175,7 +176,11 @@ fun SettingsScreen(
             Backups(state, viewModel, onPickFolder = ::pickFolder, onTurnOn = ::askForNotifications)
 
             Section("About")
-            About()
+            About(onVersionTap = viewModel::tapVersion)
+            if (state.developer) {
+                Section("Developer")
+                Developer(state, viewModel)
+            }
         }
     }
 
@@ -268,7 +273,7 @@ private val Licences = listOf(
 )
 
 @Composable
-private fun About() {
+private fun About(onVersionTap: () -> Unit) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val version = remember {
@@ -277,7 +282,13 @@ private fun About() {
     }
     var showFontLicence by remember { mutableStateOf(false) }
 
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            // Seven taps show the Developer section.
+            .clickable(interactionSource = null, indication = null, onClick = onVersionTap)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
         Text("Paneru $version", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
         Text(
             "パネル: “panel”. A comic and manga reader that shows one panel at a time.",
@@ -318,6 +329,33 @@ private fun About() {
             },
             confirmButton = { TextButton(onClick = { showFontLicence = false }) { Text("Close") } },
         )
+    }
+}
+
+/** Tools for working on Paneru itself: the detection test set export. */
+@Composable
+private fun Developer(state: SettingsState, viewModel: SettingsViewModel) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+        if (uri != null) viewModel.exportTestPages(uri)
+    }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Export detection test pages", style = MaterialTheme.typography.bodyLarge)
+        Text(
+            "Saves every page you fixed with Edit panels, with your fix, and up to 100 other pages from comics you've " +
+                "read, with what Paneru finds on them, into a new folder inside the one you choose. For checking panel " +
+                "detection on a computer. They're pages from your comics: keep them private.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        val progress = state.exportProgress
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            FilledTonalButton(onClick = { picker.launch(null) }, enabled = progress == null) { Text("Export…") }
+            if (progress != null) {
+                CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
+                Text(if (progress.total == 0) "Starting…" else "${progress.done} of ${progress.total}", style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        TextButton(onClick = { viewModel.setDeveloper(false) }, contentPadding = PaddingValues(0.dp)) { Text("Hide developer options") }
     }
 }
 

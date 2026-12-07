@@ -117,3 +117,28 @@ room {
     // Exported schemas are checked in, so later versions can be given tested migrations (like RecipeBox).
     schemaDirectory("$projectDir/schemas")
 }
+
+// Panel detection on the reader's own test pages: ./gradlew detectionReport (see CLAUDE.md, "Detection test set").
+// The test set is pages from their comics and is never committed. Its folder comes from paneru.testset in the
+// user-level ~/.gradle/gradle.properties (or -Ppaneru.testset=...), else a gitignored detection-testset/ here.
+// -Ppaneru.saveBaseline keeps this run's results as the baseline later reports compare against.
+tasks.register<Test>("detectionReport") {
+    description = "Runs the panel detector over the detection test set and writes an HTML report next to it."
+    group = "verification"
+    val unitTests = tasks.getByName<Test>("testDebugUnitTest")
+    testClassesDirs = unitTests.testClassesDirs
+    classpath = unitTests.classpath
+    useJUnit()
+    filter.includeTestsMatching("com.klakcodes.paneru.detection.DetectionReport")
+    val testSet = (findProperty("paneru.testset") as String?)
+        ?: rootProject.file("detection-testset").takeIf { it.isDirectory }?.path
+        ?: ""
+    systemProperty("paneru.testset", testSet)
+    systemProperty("paneru.saveBaseline", (findProperty("paneru.saveBaseline") != null).toString())
+    maxHeapSize = "2g"
+    testLogging.showStandardStreams = true
+    outputs.upToDateWhen { false }
+    doFirst {
+        if (testSet.isBlank()) throw GradleException("No detection test set: set paneru.testset in ~/.gradle/gradle.properties (see CLAUDE.md).")
+    }
+}

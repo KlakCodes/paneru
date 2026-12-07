@@ -15,3 +15,8 @@
 *.p12
 *.pfx
 keystore.properties
+# Detection test sets are pages from the reader's own comics: never commit them, or their reports.
+/detection-testset/
+detection-report/
+paneru-detection-*/
+detection-testset.properties

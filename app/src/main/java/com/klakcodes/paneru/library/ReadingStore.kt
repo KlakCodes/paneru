@@ -149,6 +149,11 @@ class ReadingStore(context: Context) {
         failureNotified = prefs.getBoolean(KEY_AB_NOTIFIED, false),
     )
 
+    /** The Developer section in Settings → About is shown (unlocked by tapping the version 7 times). */
+    var developerMode: Boolean
+        get() = prefs.getBoolean(KEY_DEVELOPER, false)
+        set(value) = prefs.edit().putBoolean(KEY_DEVELOPER, value).apply()
+
     /** True once the per-comic data stored here before Room has been moved into Room. */
     var importedToRoom: Boolean
         get() = prefs.getBoolean(KEY_IMPORTED_TO_ROOM, false)
@@ -173,6 +178,7 @@ class ReadingStore(context: Context) {
         const val KEY_LAST_RTL = "last_rtl"
         const val KEY_IMPORTED_TO_ROOM = "imported_to_room"
         const val KEY_RELINK = "folders_to_relink"
+        const val KEY_DEVELOPER = "developer_mode"
         const val KEY_THEME = "theme"
         const val KEY_COLOURS = "colours"
         const val KEY_KEEP_SCREEN_ON = "keep_screen_on"

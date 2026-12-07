@@ -150,19 +150,19 @@ abstract class LibraryDao {
         }
     }
 
-    // --- Backup and restore ---
+    // --- Backup and restore (and the detection test export) ---
 
     @Query("SELECT * FROM books")
-    protected abstract suspend fun allBooks(): List<BookEntity>
+    abstract suspend fun allBooks(): List<BookEntity>
 
     @Query("SELECT * FROM page_layouts")
-    protected abstract suspend fun allPageLayouts(): List<PageLayoutEntity>
+    abstract suspend fun allPageLayouts(): List<PageLayoutEntity>
 
     @Query("SELECT * FROM layout_panels")
-    protected abstract suspend fun allLayoutPanels(): List<LayoutPanelEntity>
+    abstract suspend fun allLayoutPanels(): List<LayoutPanelEntity>
 
     @Query("SELECT * FROM library_files")
-    protected abstract suspend fun allFiles(): List<LibraryFileEntity>
+    abstract suspend fun allFiles(): List<LibraryFileEntity>
 
     @Query("SELECT * FROM folder_sorts")
     protected abstract suspend fun allSorts(): List<FolderSortEntity>
