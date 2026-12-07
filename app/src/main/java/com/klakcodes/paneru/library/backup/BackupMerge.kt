@@ -11,7 +11,8 @@ import com.klakcodes.paneru.library.db.PageLayoutEntity
  * Works out how a backup merges into what's on the phone. Pure Kotlin (JVM-tested); the database applies
  * the result in one transaction.
  *
- * - Positions: the more recently read side wins (page, panel, and its direction if it chose one).
+ * - Positions: the more recently read side wins (page, panel, two-page view and its pairing, and its direction
+ *   if it chose one).
  * - Directions: a comic with none chosen here takes the backup's.
  * - Edited pages: added; where both sides edited a page, the later edit wins (a tie keeps the phone's).
  * - Finished: a comic finished on either side is finished.
@@ -46,11 +47,17 @@ object BackupMerge {
             val here = current.books[b.id]
             val hide = b.removed && b.id !in current.inLibrary
             val merged = if (here == null) {
-                BookEntity(b.id, b.title, b.direction, b.page, b.panel, b.lastOpenedAt, b.pageCount, hideWhenFound = hide, finished = b.finished)
+                BookEntity(
+                    b.id, b.title, b.direction, b.page, b.panel, b.lastOpenedAt, b.pageCount,
+                    hideWhenFound = hide, finished = b.finished, twoPage = b.twoPage, shiftPairs = b.shiftPairs,
+                )
             } else {
                 var r = here
                 if (b.lastOpenedAt > here.lastOpenedAt) {
-                    r = r.copy(page = b.page, panel = b.panel, lastOpenedAt = b.lastOpenedAt, direction = b.direction ?: here.direction)
+                    r = r.copy(
+                        page = b.page, panel = b.panel, lastOpenedAt = b.lastOpenedAt, direction = b.direction ?: here.direction,
+                        twoPage = b.twoPage, shiftPairs = b.shiftPairs,
+                    )
                 } else if (here.direction == null && b.direction != null) {
                     r = r.copy(direction = b.direction)
                 }

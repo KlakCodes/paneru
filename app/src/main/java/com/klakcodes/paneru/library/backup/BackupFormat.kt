@@ -93,6 +93,9 @@ data class Backup(
         val layouts: List<Layout>,
         /** Read to the end. Added in 0.3.0; for older backups, a comic left on its last page. */
         val finished: Boolean = false,
+        /** Two-page view and its pairing. Added in 0.5.0; off in older backups. */
+        val twoPage: Boolean = false,
+        val shiftPairs: Boolean = false,
     )
 
     /** A hand-edited page: its panels in reading order for [direction]. [editedAt] decides between two edits. */
@@ -109,7 +112,7 @@ object BackupFormat {
 
     /**
      * The format this version writes, and the newest it reads. Fields added since (finished and sorts in
-     * 0.3.0, the Settings screen's settings in 0.4.0) are optional, so older versions still read new backups.
+     * 0.3.0, the Settings screen's settings in 0.4.0, two-page view per comic in 0.5.0) are optional, so older versions still read new backups.
      */
     const val VERSION = 1
 
@@ -149,9 +152,9 @@ object BackupFormat {
                         .map { PanelRect(it.left, it.top, it.right, it.bottom) },
                 )
             }
-            val worthKeeping = b.lastOpenedAt > 0 || b.direction != null || b.page > 0 || b.panel > 0 || b.finished || pages.isNotEmpty() || removed
+            val worthKeeping = b.lastOpenedAt > 0 || b.direction != null || b.page > 0 || b.panel > 0 || b.finished || b.twoPage || b.shiftPairs || pages.isNotEmpty() || removed
             if (!worthKeeping) return@mapNotNull null
-            Backup.Book(b.id, b.title, b.direction, b.page, b.panel, b.lastOpenedAt, b.pageCount, removed, pages, b.finished)
+            Backup.Book(b.id, b.title, b.direction, b.page, b.panel, b.lastOpenedAt, b.pageCount, removed, pages, b.finished, b.twoPage, b.shiftPairs)
         }
         val sortList = sorts.map { Backup.Sort(it.folderUri, it.path, it.mode, it.descending) }
         return Backup(createdAt, settings, folders.map { Backup.Folder(it.uri, it.name) }, kept, sortList)
@@ -179,6 +182,8 @@ object BackupFormat {
                     "pageCount" to b.pageCount,
                     "removed" to b.removed,
                     "finished" to b.finished,
+                    "twoPage" to b.twoPage,
+                    "shiftPairs" to b.shiftPairs,
                     "layouts" to b.layouts.map { l ->
                         linkedMapOf(
                             "page" to l.page,
@@ -297,6 +302,9 @@ object BackupFormat {
             layouts = layouts,
             // Optional (added in 0.3.0). Older backups: a comic left on its last page, as the library showed it then.
             finished = if (b.containsKey("finished")) b.bool("finished") else lastOpenedAt > 0 && pageCount > 0 && page >= pageCount - 1,
+            // Optional (added in 0.5.0).
+            twoPage = b.containsKey("twoPage") && b.bool("twoPage"),
+            shiftPairs = b.containsKey("shiftPairs") && b.bool("shiftPairs"),
         )
     }
 

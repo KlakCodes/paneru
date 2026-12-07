@@ -68,6 +68,26 @@ class BackupMergeTest {
     }
 
     @Test
+    fun `two-page view comes with the more recently read position`() {
+        val here = listOf(
+            BookEntity("older-here", "A", page = 1, lastOpenedAt = 10),
+            BookEntity("newer-here", "B", page = 9, lastOpenedAt = 99, twoPage = true),
+        )
+        val plan = BackupMerge.plan(
+            backup(
+                book("older-here", page = 5, at = 20).copy(twoPage = true, shiftPairs = true),
+                book("newer-here", page = 2, at = 50),
+                book("new", page = 3, at = 5).copy(twoPage = true),
+            ),
+            current(here, inLibrary = setOf("older-here", "newer-here")),
+        )
+        assertEquals(
+            listOf(Triple("older-here", true, true), Triple("new", true, false)),
+            plan.books.map { Triple(it.id, it.twoPage, it.shiftPairs) },
+        )
+    }
+
+    @Test
     fun `a newer position without a direction keeps the phone's direction`() {
         val plan = BackupMerge.plan(
             backup(book("x", page = 4, at = 20, direction = null)),

@@ -184,6 +184,22 @@ class BackupFormatTest {
     }
 
     @Test
+    fun `two-page view goes in the backup, and older backups have it off`() {
+        val books = listOf(BookEntity("pairs", "Pairs", twoPage = true, shiftPairs = true), BookEntity("plain", "Plain"))
+        val backup = BackupFormat.fromRows(9, settings, emptyList(), books, emptyList(), emptyList(), emptyList(), emptyList())
+        // A comic with two-page view on is worth keeping even if never opened; one with nothing set isn't.
+        assertEquals(listOf(Triple("pairs", true, true)), backup.books.map { Triple(it.id, it.twoPage, it.shiftPairs) })
+        assertEquals(backup, BackupFormat.parse(BackupFormat.write(backup)))
+
+        val old = BackupFormat.write(sample).replace(Regex(""","(twoPage|shiftPairs)":(true|false)"""), "")
+        assertTrue("twoPage" !in old && "shiftPairs" !in old)
+        assertTrue(BackupFormat.parse(old).books.none { it.twoPage || it.shiftPairs })
+
+        val damaged = BackupFormat.write(backup).replace("\"twoPage\":true", "\"twoPage\":1")
+        assertEquals(BackupFormat.DAMAGED, assertThrows(BackupException::class.java) { BackupFormat.parse(damaged) }.message)
+    }
+
+    @Test
     fun `finished comics and folder sorts go in the backup`() {
         val books = listOf(BookEntity("done", "Done", finished = true))
         val sorts = listOf(FolderSortEntity("content://tree/t", "Series", SortMode.DateAdded, true))

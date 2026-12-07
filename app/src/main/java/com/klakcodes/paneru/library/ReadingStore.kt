@@ -149,6 +149,17 @@ class ReadingStore(context: Context) {
         failureNotified = prefs.getBoolean(KEY_AB_NOTIFIED, false),
     )
 
+    /** Whether the comic [bookId] has had the "turn your phone" hint for spreads (it's shown once per comic). */
+    fun isSpreadHinted(bookId: String): Boolean = bookId in spreadHinted()
+
+    fun markSpreadHinted(bookId: String) {
+        // The most recent comics only: it's a hint, not reading data, so it isn't backed up either.
+        val ids = (spreadHinted() - bookId + bookId).takeLast(MAX_SPREAD_HINTED)
+        prefs.edit().putString(KEY_SPREAD_HINTED, ids.joinToString(",")).apply()
+    }
+
+    private fun spreadHinted(): List<String> = prefs.getString(KEY_SPREAD_HINTED, null)?.split(",")?.filter { it.isNotBlank() }.orEmpty()
+
     /** The Developer section in Settings → About is shown (unlocked by tapping the version 7 times). */
     var developerMode: Boolean
         get() = prefs.getBoolean(KEY_DEVELOPER, false)
@@ -179,6 +190,8 @@ class ReadingStore(context: Context) {
         const val KEY_IMPORTED_TO_ROOM = "imported_to_room"
         const val KEY_RELINK = "folders_to_relink"
         const val KEY_DEVELOPER = "developer_mode"
+        const val KEY_SPREAD_HINTED = "spread_hinted"
+        const val MAX_SPREAD_HINTED = 500
         const val KEY_THEME = "theme"
         const val KEY_COLOURS = "colours"
         const val KEY_KEEP_SCREEN_ON = "keep_screen_on"

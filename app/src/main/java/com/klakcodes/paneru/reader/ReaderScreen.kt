@@ -9,7 +9,9 @@ import com.klakcodes.paneru.settings.AppSettings
 import com.klakcodes.paneru.settings.scaledMillis
 import com.klakcodes.paneru.ui.theme.PaneruColours
 import com.klakcodes.paneru.ui.theme.ReaderTheme
+import android.content.res.Configuration
 import android.graphics.Bitmap
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -90,6 +92,9 @@ import kotlin.math.roundToInt
 
 private val BarColour = PaneruColours.ReaderBar
 
+/** How long a notice (such as why Edit panels can't open) stays up. */
+private const val NOTICE_MILLIS = 3500L
+
 /** How long the zoom must rest before a sharper copy of the screen is drawn. */
 private const val SHARPEN_DELAY_MILLIS = 150L
 
@@ -97,6 +102,8 @@ private const val SHARPEN_DELAY_MILLIS = 150L
 private data class PageFrame(
     val book: String,
     val pageIndex: Int,
+    /** 2 for a pair in two-page view: a different picture from the same page alone. */
+    val shownPages: Int,
     val page: Bitmap,
     val pageDetail: Float,
     val focus: PanelRect,
@@ -145,7 +152,7 @@ private fun Reader(state: ReaderState, viewModel: ReaderViewModel, settings: App
     // Pinch-to-zoom: UI state only, never saved. It resets when the panel or page changes.
     val scope = rememberCoroutineScope()
     val zoom = remember { ReaderZoom(scope) }
-    val pageKey: Any = state.title to state.pageIndex
+    val pageKey: Any = Triple(state.title, state.pageIndex, state.shownPages)
     // How long the camera glide, page slide and zoom glides take: the chosen speed, or none at all when the
     // system's "remove animations" is on.
     val motion = settings.animationSpeed.durationScale(systemAnimationsOff = !ValueAnimator.areAnimatorsEnabled())
@@ -218,6 +225,7 @@ private fun Reader(state: ReaderState, viewModel: ReaderViewModel, settings: App
             val frame = PageFrame(
                 book = state.title,
                 pageIndex = state.pageIndex,
+                shownPages = state.shownPages,
                 page = page,
                 pageDetail = state.pageDetail,
                 focus = if (inPanels) layout.panels[state.panelIndex.coerceIn(layout.panels.indices)] else PanelRect.FullPage,
@@ -233,7 +241,7 @@ private fun Reader(state: ReaderState, viewModel: ReaderViewModel, settings: App
             // page's camera starts on its first panel (or its last, when going back).
             AnimatedContent(
                 targetState = frame,
-                contentKey = { it.book to it.pageIndex },
+                contentKey = { Triple(it.book, it.pageIndex, it.shownPages) },
                 transitionSpec = {
                     val forward = targetState.pageIndex >= initialState.pageIndex
                     // The new page comes from the side the reader is heading towards:
@@ -247,7 +255,7 @@ private fun Reader(state: ReaderState, viewModel: ReaderViewModel, settings: App
                 modifier = Modifier.fillMaxSize(),
             ) { f ->
                 val image = remember(f.page) { f.page.asImageBitmap() }
-                val key: Any = f.book to f.pageIndex
+                val key: Any = Triple(f.book, f.pageIndex, f.shownPages)
                 PageView(
                     page = image,
                     focus = f.focus,
@@ -275,6 +283,42 @@ private fun Reader(state: ReaderState, viewModel: ReaderViewModel, settings: App
         AnimatedVisibility(showControls, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
             BottomBar(state, viewModel)
         }
+        // A spread shown whole on an upright phone: suggest turning it, once per comic. It goes with the page.
+        val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
+        val wholeSpread = state.wideSpread && (state.mode == ViewMode.Page || state.layout?.isFullPage == true)
+        val wantsHint = wholeSpread && portrait && !state.spreadHinted && state.end == null
+        var hintFor by remember { mutableStateOf<Any?>(null) }
+        LaunchedEffect(wantsHint, pageKey) {
+            if (wantsHint) {
+                hintFor = pageKey
+                viewModel.spreadHintShown()
+            }
+        }
+        AnimatedVisibility(
+            hintFor == pageKey && !showControls,
+            Modifier.align(Alignment.BottomCenter),
+            enter = fadeIn(),
+            exit = fadeOut(),
+        ) {
+            SpreadHint(onDismiss = { hintFor = null })
+        }
+
+        state.notice?.let { notice ->
+            LaunchedEffect(notice) {
+                delay(NOTICE_MILLIS)
+                viewModel.clearNotice()
+            }
+            Text(
+                notice,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(24.dp)
+                    .background(BarColour, MaterialTheme.shapes.medium)
+                    .padding(16.dp),
+            )
+        }
+
         state.error?.let {
             Text(
                 it,
@@ -300,6 +344,31 @@ private fun Reader(state: ReaderState, viewModel: ReaderViewModel, settings: App
                     onDismiss = viewModel::dismissEnd,
                 )
             }
+        }
+    }
+}
+
+/** "Turn your phone for this spread", with a button to close it. */
+@Composable
+private fun SpreadHint(onDismiss: () -> Unit) {
+    Row(
+        Modifier
+            .windowInsetsPadding(WindowInsets.controlsOverPage.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+            .padding(16.dp)
+            .background(BarColour, MaterialTheme.shapes.large)
+            .swallowTaps()
+            .padding(start = 16.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(R.drawable.ic_screen_rotation), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Text(
+            "Turn your phone for this spread",
+            color = MaterialTheme.colorScheme.onSurface,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(start = 12.dp),
+        )
+        IconButton(onClick = onDismiss) {
+            Icon(painterResource(R.drawable.ic_close), contentDescription = "Close hint", tint = MaterialTheme.colorScheme.onSurface)
         }
     }
 }
@@ -341,7 +410,8 @@ private fun BottomBar(state: ReaderState, viewModel: ReaderViewModel) {
             else -> " · ${state.panelCount} panels found"
         }
         val editedText = if (edited) " · edited" else ""
-        Text("Page ${state.pageIndex + 1} of ${state.pageCount}$panelText$editedText", color = MaterialTheme.colorScheme.onSurface)
+        val pagesText = if (state.shownPages > 1) "Pages ${state.pageIndex + 1}–${state.pageIndex + state.shownPages}" else "Page ${state.pageIndex + 1}"
+        Text("$pagesText of ${state.pageCount}$panelText$editedText", color = MaterialTheme.colorScheme.onSurface)
 
         if (state.pageCount > 1) {
             // Track the thumb while dragging and only load the page when the finger lifts.
@@ -368,6 +438,14 @@ private fun BottomBar(state: ReaderState, viewModel: ReaderViewModel) {
                 onClick = viewModel::toggleDirection,
                 label = { Text("Manga (right to left)") },
             )
+            FilterChip(
+                selected = state.twoPage,
+                onClick = viewModel::toggleTwoPage,
+                label = { Text("Two-page view") },
+            )
+            if (state.twoPage) {
+                AssistChip(onClick = viewModel::toggleShift, label = { Text("Shift pairing by one page") })
+            }
             FilterChip(
                 selected = state.showOutlines,
                 onClick = viewModel::toggleOutlines,

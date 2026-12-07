@@ -114,6 +114,9 @@ abstract class LibraryDao {
     abstract suspend fun setDirection(id: String, direction: ReadingDirection)
 
     /** Marks a comic as read to the end. It stays finished when the reader goes back. */
+    @Query("UPDATE books SET twoPage = :twoPage, shiftPairs = :shiftPairs WHERE id = :id")
+    abstract suspend fun setPageView(id: String, twoPage: Boolean, shiftPairs: Boolean)
+
     @Query("UPDATE books SET finished = 1 WHERE id = :id")
     abstract suspend fun setFinished(id: String)
 

@@ -59,6 +59,10 @@ android {
         }
     }
 
+    // On-device tests normally run against the debug build. With -Ppaneru.testBuildType=release they run against a
+    // release-signed build instead, so they can be installed over a phone's release install (keeping its data).
+    testBuildType = (findProperty("paneru.testBuildType") as String?) ?: "debug"
+
     buildTypes {
         release {
             isMinifyEnabled = false

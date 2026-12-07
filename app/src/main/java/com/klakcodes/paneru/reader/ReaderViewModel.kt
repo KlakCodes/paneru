@@ -20,7 +20,11 @@ import com.klakcodes.paneru.panels.PanelDetector
 import com.klakcodes.paneru.panels.PanelEditSession
 import com.klakcodes.paneru.panels.PanelRect
 import com.klakcodes.paneru.panels.ReadingDirection
+import com.klakcodes.paneru.panels.detectionSizeForPair
 import com.klakcodes.paneru.panels.toGrayImage
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -60,13 +64,25 @@ data class ReaderState(
     val libraryUri: String? = null,
     /** Set while the end-of-comic panel is shown, after going forward past the last page. */
     val end: EndOfComic? = null,
+    /** Two-page view: pages side by side. [pageIndex] is then the first page shown. */
+    val twoPage: Boolean = false,
+    /** In two-page view, pairs start with the first page (1+2, 3+4) instead of it being alone. */
+    val shiftPairs: Boolean = false,
+    /** How many pages are on screen: 2 for a pair in two-page view. */
+    val shownPages: Int = 1,
+    /** One page is shown and it's wider than tall: a double-page spread drawn as one image. */
+    val wideSpread: Boolean = false,
+    /** This comic has had the "turn your phone" hint for spreads already. */
+    val spreadHinted: Boolean = false,
+    /** A message shown for a moment, such as why Edit panels can't open here. */
+    val notice: String? = null,
 ) {
     val panelCount: Int get() = layout?.panels?.size ?: 0
     val isEditing: Boolean get() = editor != null
 
-    /** On the last page, and on its last panel when reading panel by panel. */
+    /** On the last page (it's on screen), and on the last panel when reading panel by panel. */
     val isAtEnd: Boolean
-        get() = pageCount > 0 && pageIndex == pageCount - 1 &&
+        get() = pageCount > 0 && pageIndex + shownPages - 1 >= pageCount - 1 &&
             (mode == ViewMode.Page || layout?.isFullPage != false || panelIndex >= panelCount - 1)
 }
 
@@ -78,6 +94,12 @@ data class NextComic(val bookId: String, val title: String, val uri: String)
 
 /** Passed as a panel index to mean "the last panel on the page", whatever that turns out to be. */
 private const val LAST_PANEL = Int.MAX_VALUE
+
+/** A cached image: page [index], or with [joined] set, the pair of pages starting there, laid out for that direction. */
+private data class PageKey(val index: Int, val joined: ReadingDirection? = null)
+
+/** What's on screen for one view: one page, or two side by side. */
+private class View(val bitmap: Bitmap, val layout: PageLayout, val pages: Int, val detail: Float)
 
 class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -93,13 +115,13 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     /** The open comic, once it's known to be finished (saved, or read to the end before). */
     private var knownFinished: String? = null
 
-    /** Decoded pages, limited by memory (an eighth of what the app may use). */
-    private val pages = object : LruCache<Int, Bitmap>((Runtime.getRuntime().maxMemory() / 8).toInt()) {
-        override fun sizeOf(key: Int, value: Bitmap) = value.allocationByteCount
+    /** Decoded pages and joined pairs, limited by memory (an eighth of what the app may use). */
+    private val pages = object : LruCache<PageKey, Bitmap>((Runtime.getRuntime().maxMemory() / 8).toInt()) {
+        override fun sizeOf(key: PageKey, value: Bitmap) = value.allocationByteCount
     }
 
     /** Detected layouts. The key includes the direction because it changes panel order. */
-    private val detected = HashMap<Pair<Int, ReadingDirection>, PageLayout>()
+    private val detected = HashMap<Pair<PageKey, ReadingDirection>, PageLayout>()
 
     /** Layouts fixed by hand in the open comic, by page. They win over detection. */
     private var savedLayouts: Map<Int, SavedLayout> = emptyMap()
@@ -214,7 +236,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
                 // A comic opened for the first time starts in the direction chosen in Settings.
                 val direction = saved.direction ?: store.settings.value.newComicDirection.resolve(store.lastDirection)
-                val startPage = saved.page.coerceIn(0, opened.pageCount - 1)
+                val savedPage = saved.page.coerceIn(0, opened.pageCount - 1)
+                val startPage = if (saved.twoPage) PagePairs.viewStart(savedPage, saved.shiftPairs) else savedPage
                 store.lastBook = ReadingStore.LastBook(book.id, opened.title, book.libraryUri)
                 store.wasReading = true
 
@@ -227,6 +250,9 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                         direction = direction,
                         continueTitle = opened.title,
                         libraryUri = book.libraryUri,
+                        twoPage = saved.twoPage,
+                        shiftPairs = saved.shiftPairs,
+                        spreadHinted = store.isSpreadHinted(book.id),
                     )
                 }
                 showPage(startPage, panel = if (startPage == saved.page) saved.panel else 0)
@@ -274,10 +300,11 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     fun next() {
         val s = _state.value
         if (s.loading || !s.isOpen || s.isEditing || s.end != null) return
+        val nextView = if (s.twoPage) PagePairs.next(s.pageIndex, s.pageCount, s.shiftPairs) else (s.pageIndex + 1).takeIf { it < s.pageCount }
         if (s.mode == ViewMode.Panels && s.panelIndex < s.panelCount - 1) {
             _state.update { it.copy(panelIndex = it.panelIndex + 1) }
-        } else if (s.pageIndex < s.pageCount - 1) {
-            goTo(s.pageIndex + 1, panel = 0)
+        } else if (nextView != null) {
+            goTo(nextView, panel = 0)
         } else if (s.page != null) {
             showEnd()
         }
@@ -323,17 +350,50 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     fun previous() {
         val s = _state.value
         if (s.loading || !s.isOpen || s.isEditing || s.end != null) return
+        val previousView = if (s.twoPage) PagePairs.previous(s.pageIndex, s.shiftPairs) else (s.pageIndex - 1).takeIf { it >= 0 }
         if (s.mode == ViewMode.Panels && s.panelIndex > 0) {
             _state.update { it.copy(panelIndex = it.panelIndex - 1) }
-        } else if (s.pageIndex > 0) {
-            goTo(s.pageIndex - 1, panel = if (s.mode == ViewMode.Panels) LAST_PANEL else 0)
+        } else if (previousView != null) {
+            goTo(previousView, panel = if (s.mode == ViewMode.Panels) LAST_PANEL else 0)
         }
     }
 
     fun jumpToPage(index: Int) {
         val s = _state.value
-        if (!s.isEditing && index != s.pageIndex && index in 0 until s.pageCount) goTo(index, panel = 0)
+        if (s.isEditing || index !in 0 until s.pageCount) return
+        val target = if (s.twoPage) PagePairs.viewStart(index, s.shiftPairs) else index
+        if (target != s.pageIndex) goTo(target, panel = 0)
     }
+
+    /** Two-page view on or off for this comic. It stays near the same page. */
+    fun toggleTwoPage() {
+        val s = _state.value
+        if (s.isEditing || !s.isOpen) return
+        val on = !s.twoPage
+        viewModelScope.launch { saveQuietly { books.setPageView(s.bookId, on, s.shiftPairs) } }
+        _state.update { it.copy(twoPage = on, end = null) }
+        goTo(if (on) PagePairs.viewStart(s.pageIndex, s.shiftPairs) else s.pageIndex, panel = 0)
+    }
+
+    /** In two-page view, moves the pairing on by one page (1, 2+3 becomes 1+2, 3+4), for spreads that came out split. */
+    fun toggleShift() {
+        val s = _state.value
+        if (s.isEditing || !s.isOpen || !s.twoPage) return
+        val shift = !s.shiftPairs
+        viewModelScope.launch { saveQuietly { books.setPageView(s.bookId, true, shift) } }
+        _state.update { it.copy(shiftPairs = shift, end = null) }
+        goTo(PagePairs.viewStart(s.pageIndex, shift), panel = 0)
+    }
+
+    /** The "turn your phone" hint for spreads was shown for this comic: don't show it again. */
+    fun spreadHintShown() {
+        val s = _state.value
+        if (!s.isOpen || s.spreadHinted) return
+        store.markSpreadHinted(s.bookId)
+        _state.update { it.copy(spreadHinted = true) }
+    }
+
+    fun clearNotice() = _state.update { it.copy(notice = null) }
 
     fun toggleMode() {
         val newMode = if (_state.value.mode == ViewMode.Panels) ViewMode.Page else ViewMode.Panels
@@ -371,40 +431,78 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Shows page [index] at [panel], which is clamped to the panels found (so [LAST_PANEL] means the last one). */
+    /**
+     * Shows the view starting at page [index] (one page, or a pair in two-page view) at [panel], which is clamped
+     * to the panels found (so [LAST_PANEL] means the last one).
+     */
     private suspend fun showPage(index: Int, panel: Int) {
         _state.update { it.copy(loading = true, error = null) }
-        val direction = _state.value.direction
-        val (bitmap, layout) = loadPage(index, direction)
+        val s = _state.value
+        val direction = s.direction
+        val twoPage = s.twoPage
+        val shift = s.shiftPairs
+        val view = loadView(index, direction, twoPage, shift)
         _state.update {
             it.copy(
                 loading = false,
                 pageIndex = index,
-                page = bitmap,
-                pageDetail = archive?.detailScale(index, bitmap) ?: 1f,
-                layout = layout,
-                panelIndex = panel.coerceIn(0, layout.panels.lastIndex),
+                page = view.bitmap,
+                pageDetail = view.detail,
+                layout = view.layout,
+                panelIndex = panel.coerceIn(0, view.layout.panels.lastIndex),
+                shownPages = view.pages,
+                wideSpread = view.pages == 1 && PagePairs.isSpread(view.bitmap.width, view.bitmap.height),
             )
         }
-        // Get the next page ready so turning the page doesn't wait.
-        if (index + 1 < _state.value.pageCount) {
-            viewModelScope.launch { runCatching { loadPage(index + 1, direction) } }
-        }
+        // Get the next view ready so turning the page doesn't wait.
+        val next = if (twoPage) PagePairs.next(index, s.pageCount, shift) else (index + 1).takeIf { it < s.pageCount }
+        if (next != null) viewModelScope.launch { runCatching { loadView(next, direction, twoPage, shift) } }
     }
 
-    private suspend fun loadPage(index: Int, direction: ReadingDirection): Pair<Bitmap, PageLayout> {
+    /** The view starting at page [start]: a page, or in [twoPage] view a pair joined into one image. */
+    private suspend fun loadView(start: Int, direction: ReadingDirection, twoPage: Boolean, shift: Boolean): View {
         val book = archive ?: error("No comic is open.")
-        val bitmap = pages.get(index)
-            ?: withContext(Dispatchers.IO) { book.decodePage(index, maxPageSide) }.also { pages.put(index, it) }
-        val layout = savedLayouts[index]?.layoutFor(direction) ?: detect(index, bitmap, direction)
-        return bitmap to layout
+        val shown = if (twoPage) PagePairs.pagesOf(start, book.pageCount, shift) else listOf(start)
+        if (shown.size == 1) {
+            val bitmap = loadBitmap(start)
+            return View(bitmap, layoutOf(start, bitmap, direction), 1, book.detailScale(start, bitmap))
+        }
+        val first = loadBitmap(start)
+        val second = loadBitmap(start + 1)
+        // Side by side in reading order: in manga the first page goes on the right.
+        val (left, right) = if (direction == ReadingDirection.LeftToRight) first to second else second to first
+        val key = PageKey(start, joined = direction)
+        val joined = pages.get(key) ?: withContext(Dispatchers.Default) { joinPages(left, right, maxPageSide) }.also { pages.put(key, it) }
+        // A hand-fixed page keeps its fix: each page uses its own layout. Otherwise the pair is detected as one
+        // image, so a spread split across the two pages reads panel by panel across both.
+        val layout = if (start in savedLayouts || start + 1 in savedLayouts) {
+            PagePairs.join(layoutOf(start, first, direction), layoutOf(start + 1, second, direction), leftShare(left, right), direction)
+        } else {
+            detect(key, joined, direction)
+        }
+        return View(joined, layout, 2, 1f)
     }
 
-    /** What the detector finds on page [index], ignoring any hand edits. */
-    private suspend fun detect(index: Int, bitmap: Bitmap, direction: ReadingDirection): PageLayout {
-        val key = index to direction
+    private suspend fun loadBitmap(index: Int): Bitmap {
+        val book = archive ?: error("No comic is open.")
+        val key = PageKey(index)
+        return pages.get(key) ?: withContext(Dispatchers.IO) { book.decodePage(index, maxPageSide) }.also { pages.put(key, it) }
+    }
+
+    /** Page [index]'s panels: the hand-fixed ones if it has them, otherwise what the detector finds. */
+    private suspend fun layoutOf(index: Int, bitmap: Bitmap, direction: ReadingDirection): PageLayout =
+        savedLayouts[index]?.layoutFor(direction) ?: detect(PageKey(index), bitmap, direction)
+
+    /** What the detector finds on a page or joined pair, ignoring any hand edits. */
+    private suspend fun detect(page: PageKey, bitmap: Bitmap, direction: ReadingDirection): PageLayout {
+        val key = page to direction
         return detected[key]
-            ?: withContext(Dispatchers.Default) { detector.detect(bitmap.toGrayImage(), direction) }.also { detected[key] = it }
+            ?: withContext(Dispatchers.Default) {
+                // Two pages' worth of width (a pair, or a spread drawn as one image) gets two pages' worth of detail.
+                val wide = page.joined != null || PagePairs.isSpread(bitmap.width, bitmap.height)
+                val gray = if (wide) bitmap.toGrayImage(bitmap.detectionSizeForPair()) else bitmap.toGrayImage()
+                detector.detect(gray, direction)
+            }.also { detected[key] = it }
     }
 
     /**
@@ -427,10 +525,14 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         val bitmap = s.page ?: return
         if (s.loading || s.isEditing || !s.isOpen || s.end != null) return
+        if (s.shownPages > 1) {
+            _state.update { it.copy(notice = "Edit panels works on one page at a time. Turn off Two-page view to edit.") }
+            return
+        }
         val index = s.pageIndex
         val direction = s.direction
         viewModelScope.launch {
-            val auto = detect(index, bitmap, direction)
+            val auto = detect(PageKey(index), bitmap, direction)
             val autoPanels = if (auto.isFullPage) emptyList() else auto.panels
             val current = savedLayouts[index]?.panelsFor(direction) ?: autoPanels
             _state.update {
@@ -465,7 +567,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         val bookId = s.bookId
         val saved = if (editor.panels == editor.detected) null else SavedLayout(editor.direction, editor.panels)
         savedLayouts = if (saved == null) savedLayouts - index else savedLayouts + (index to saved)
-        val layout = saved?.layoutFor(s.direction) ?: detected[index to s.direction] ?: PageLayout.fullPage()
+        val layout = saved?.layoutFor(s.direction) ?: detected[PageKey(index) to s.direction] ?: PageLayout.fullPage()
         _state.update {
             it.copy(editor = null, layout = layout, panelIndex = it.panelIndex.coerceIn(0, layout.panels.lastIndex))
         }
@@ -500,4 +602,31 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() = closeArchive()
+}
+
+/** The share of the joined width the left page takes, once both pages are scaled to the same height. */
+private fun leftShare(left: Bitmap, right: Bitmap): Float {
+    val l = left.width.toFloat() / left.height
+    val r = right.width.toFloat() / right.height
+    return l / (l + r)
+}
+
+/**
+ * Two pages side by side in one image, both scaled to the shorter one's height, and the whole at most
+ * [maxSide] on its long side (so a pair takes about the memory of one page).
+ */
+private fun joinPages(left: Bitmap, right: Bitmap, maxSide: Int): Bitmap {
+    val height = minOf(left.height, right.height).toFloat()
+    val leftWidth = left.width * height / left.height
+    val rightWidth = right.width * height / right.height
+    val scale = minOf(1f, maxSide / maxOf(leftWidth + rightWidth, height))
+    val h = (height * scale).toInt().coerceAtLeast(1)
+    val lw = (leftWidth * scale).toInt().coerceAtLeast(1)
+    val rw = (rightWidth * scale).toInt().coerceAtLeast(1)
+    val joined = Bitmap.createBitmap(lw + rw, h, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(joined)
+    val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    canvas.drawBitmap(left, null, Rect(0, 0, lw, h), paint)
+    canvas.drawBitmap(right, null, Rect(lw, 0, lw + rw, h), paint)
+    return joined
 }

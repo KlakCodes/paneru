@@ -34,6 +34,13 @@ data class BookEntity(
      * they go back. Added in version 4.
      */
     @ColumnInfo(defaultValue = "0") val finished: Boolean = false,
+    /** Read two pages side by side (two-page view). Added in version 5. */
+    @ColumnInfo(defaultValue = "0") val twoPage: Boolean = false,
+    /**
+     * In two-page view, pair pages starting with the first (1+2, 3+4) rather than showing it alone first
+     * (1, 2+3, 4+5). Added in version 5.
+     */
+    @ColumnInfo(defaultValue = "0") val shiftPairs: Boolean = false,
 )
 
 /** A folder the reader linked. Paneru holds a persistent read permission for [uri] (a document tree Uri). */

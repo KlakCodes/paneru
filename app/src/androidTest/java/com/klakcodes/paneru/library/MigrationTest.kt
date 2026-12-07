@@ -143,4 +143,28 @@ class MigrationTest {
             }
         }
     }
+
+    @Test
+    fun migrate4To5_keepsEverythingAndAddsTwoPageViewOff() {
+        helper.createDatabase(testDb, 4).use { db ->
+            db.execSQL(
+                "INSERT INTO books (id, title, direction, page, panel, lastOpenedAt, pageCount, hideWhenFound, finished) " +
+                    "VALUES ('a', 'A', 'RightToLeft', 7, 2, 900, 20, 0, 1)",
+            )
+            db.execSQL("INSERT INTO page_layouts (bookId, pageIndex, direction, editedAt) VALUES ('a', 3, 'RightToLeft', 55)")
+            db.execSQL("INSERT INTO layout_panels (bookId, pageIndex, position, x0, y0, x1, y1) VALUES ('a', 3, 0, 0.0, 0.0, 1.0, 0.5)")
+        }
+        helper.runMigrationsAndValidate(testDb, 5, true, PaneruDatabase.MIGRATION_4_5).use { db ->
+            db.query("SELECT id, direction, page, panel, lastOpenedAt, finished, twoPage, shiftPairs FROM books").use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals(
+                    listOf("a", "RightToLeft", 7, 2, 900L, 1, 0, 0),
+                    listOf(c.getString(0), c.getString(1), c.getInt(2), c.getInt(3), c.getLong(4), c.getInt(5), c.getInt(6), c.getInt(7)),
+                )
+            }
+            db.query("SELECT count(*) FROM layout_panels WHERE bookId = 'a'").use { c ->
+                c.moveToFirst(); assertEquals(1, c.getInt(0))
+            }
+        }
+    }
 }
