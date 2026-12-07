@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.klakcodes.paneru.home.HomeActions
 import com.klakcodes.paneru.home.HomeScreen
@@ -20,6 +21,7 @@ import com.klakcodes.paneru.reader.ReaderScreen
 import com.klakcodes.paneru.reader.ReaderViewModel
 import com.klakcodes.paneru.reader.drawIntoShortEdgeCutouts
 import com.klakcodes.paneru.ui.theme.PaneruTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -36,6 +38,7 @@ class MainActivity : ComponentActivity() {
             PaneruTheme {
                 val state by reader.state.collectAsStateWithLifecycle()
                 val libraryState by library.state.collectAsStateWithLifecycle()
+                val scope = rememberCoroutineScope()
 
                 // A folder to link: Paneru keeps read access to it, and to everything inside it.
                 val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
@@ -56,7 +59,18 @@ class MainActivity : ComponentActivity() {
                 }
 
                 if (state.isOpen) {
-                    ReaderScreen(state, reader)
+                    ReaderScreen(
+                        state,
+                        reader,
+                        // Finds the comic's folder first, so the library opens straight at it.
+                        onBackToLibrary = {
+                            val uri = state.libraryUri
+                            scope.launch {
+                                library.showFolderOf(uri)
+                                reader.close()
+                            }
+                        },
+                    )
                 } else {
                     val actions = remember {
                         HomeActions(

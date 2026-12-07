@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
 import android.util.LruCache
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.klakcodes.paneru.comic.ComicArchive
@@ -54,10 +56,25 @@ data class ReaderState(
     val continueTitle: String? = null,
     /** Set while "Edit panels" is open on the current page. */
     val editor: PanelEditSession? = null,
+    /** The library file the comic was opened from, or null (e.g. "Open with"). */
+    val libraryUri: String? = null,
+    /** Set while the end-of-comic panel is shown, after going forward past the last page. */
+    val end: EndOfComic? = null,
 ) {
     val panelCount: Int get() = layout?.panels?.size ?: 0
     val isEditing: Boolean get() = editor != null
+
+    /** On the last page, and on its last panel when reading panel by panel. */
+    val isAtEnd: Boolean
+        get() = pageCount > 0 && pageIndex == pageCount - 1 &&
+            (mode == ViewMode.Page || layout?.isFullPage != false || panelIndex >= panelCount - 1)
 }
+
+/** Shown after going forward past the end of a comic. [next] is the comic after it in its folder, by name, if any. */
+data class EndOfComic(val next: NextComic?)
+
+/** A comic to read next: its id (for the cover), title and library file. */
+data class NextComic(val bookId: String, val title: String, val uri: String)
 
 /** Passed as a panel index to mean "the last panel on the page", whatever that turns out to be. */
 private const val LAST_PANEL = Int.MAX_VALUE
@@ -68,8 +85,13 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     private val store = app.container.readingStore
     private val books = app.container.books
     private val opener = app.container.opener
+    private val library = app.container.library
     @Volatile private var archive: ComicArchive? = null
     private var loadJob: Job? = null
+    private var endJob: Job? = null
+
+    /** The open comic, once it's known to be finished (saved, or read to the end before). */
+    private var knownFinished: String? = null
 
     /** Decoded pages, limited by memory (an eighth of what the app may use). */
     private val pages = object : LruCache<Int, Bitmap>((Runtime.getRuntime().maxMemory() / 8).toInt()) {
@@ -107,6 +129,18 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 .distinctUntilChanged()
                 .collect { pos -> if (pos != null) saveQuietly { books.setPosition(pos.first, pos.second, pos.third) } }
         }
+        // Reaching the last page (its last panel, panel by panel) finishes the comic. Going back doesn't undo it.
+        viewModelScope.launch {
+            state
+                .map { if (it.isOpen && it.page != null && it.isAtEnd) it.bookId else null }
+                .distinctUntilChanged()
+                .collect { id ->
+                    if (id != null && id != knownFinished) {
+                        knownFinished = id
+                        saveQuietly { books.setFinished(id) }
+                    }
+                }
+        }
         // Tidy up copies left by earlier versions and runs (quick: renames and cache deletions).
         opener.tidyUp()
         // The app was closed with a comic open: go straight back into it.
@@ -142,10 +176,16 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         startOpening { kept }
     }
 
-    private fun startOpening(find: suspend () -> ComicOpener.Opened) {
+    /**
+     * Opens a comic. With [stayInReader] (reading the next comic), the reader stays on screen while it
+     * opens, rather than going back to the library.
+     */
+    private fun startOpening(stayInReader: Boolean = false, find: suspend () -> ComicOpener.Opened) {
         loadJob?.cancel()
+        endJob?.cancel()
         _state.update {
             ReaderState(
+                isOpen = stayInReader,
                 loading = true,
                 // Settings come from the store, so ones a restored backup brought in apply.
                 mode = if (store.wholePages) ViewMode.Page else ViewMode.Panels,
@@ -170,6 +210,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 if (book.libraryUri != null) withContext(Dispatchers.IO) { opener.deleteKeptCopy() }
                 val saved = books.open(book.id, opened.title, opened.pageCount)
                 savedLayouts = saved.layouts
+                knownFinished = if (saved.finished) book.id else null
 
                 val direction = saved.direction ?: store.lastDirection
                 val startPage = saved.page.coerceIn(0, opened.pageCount - 1)
@@ -184,6 +225,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                         pageCount = opened.pageCount,
                         direction = direction,
                         continueTitle = opened.title,
+                        libraryUri = book.libraryUri,
                     )
                 }
                 showPage(startPage, panel = if (startPage == saved.page) saved.panel else 0)
@@ -211,6 +253,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
     fun close() {
         loadJob?.cancel()
+        endJob?.cancel()
         closeArchive()
         store.wasReading = false
         _state.update {
@@ -223,21 +266,62 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Next panel, or the first panel of the next page. In page mode, the next page. */
+    /**
+     * Next panel, or the first panel of the next page. In page mode, the next page. Past the end of the
+     * comic, the end-of-comic panel.
+     */
     fun next() {
         val s = _state.value
-        if (s.loading || !s.isOpen || s.isEditing) return
+        if (s.loading || !s.isOpen || s.isEditing || s.end != null) return
         if (s.mode == ViewMode.Panels && s.panelIndex < s.panelCount - 1) {
             _state.update { it.copy(panelIndex = it.panelIndex + 1) }
         } else if (s.pageIndex < s.pageCount - 1) {
             goTo(s.pageIndex + 1, panel = 0)
+        } else if (s.page != null) {
+            showEnd()
         }
     }
+
+    /** Shows the end-of-comic panel, with the next comic in the same folder (by name) if there is one. */
+    private fun showEnd() {
+        if (endJob?.isActive == true) return
+        val s = _state.value
+        val uri = s.libraryUri
+        val id = s.bookId
+        endJob = viewModelScope.launch {
+            val next = if (uri == null) {
+                null
+            } else {
+                try {
+                    library.nextInFolder(uri, id)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("Paneru", "Couldn't look for the next comic", e)
+                    null
+                }
+            }
+            val end = EndOfComic(next?.let { NextComic(it.bookId, it.title, it.uri) })
+            _state.update { if (it.isOpen && it.bookId == id && !it.isEditing) it.copy(end = end) else it }
+        }
+    }
+
+    /** Closes the end-of-comic panel, staying on the last page. */
+    fun dismissEnd() = _state.update { it.copy(end = null) }
+
+    /** Opens the comic the end-of-comic panel offers, where it was left (or at the start). */
+    fun readNext() {
+        val next = _state.value.end?.next ?: return
+        startOpening(stayInReader = true) { opener.fromLibrary(Uri.parse(next.uri)) }
+    }
+
+    /** A comic's cover from the library, or null if it has none. */
+    suspend fun cover(bookId: String): ImageBitmap? = withContext(Dispatchers.IO) { library.loadCover(bookId)?.asImageBitmap() }
 
     /** Previous panel, or the last panel of the previous page. In page mode, the previous page. */
     fun previous() {
         val s = _state.value
-        if (s.loading || !s.isOpen || s.isEditing) return
+        if (s.loading || !s.isOpen || s.isEditing || s.end != null) return
         if (s.mode == ViewMode.Panels && s.panelIndex > 0) {
             _state.update { it.copy(panelIndex = it.panelIndex - 1) }
         } else if (s.pageIndex > 0) {
@@ -341,7 +425,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     fun startEditing() {
         val s = _state.value
         val bitmap = s.page ?: return
-        if (s.loading || s.isEditing || !s.isOpen) return
+        if (s.loading || s.isEditing || !s.isOpen || s.end != null) return
         val index = s.pageIndex
         val direction = s.direction
         viewModelScope.launch {

@@ -12,6 +12,20 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -82,8 +96,12 @@ private data class PageFrame(
     val outlines: List<PanelRect>?,
 )
 
+/**
+ * The reader. [onBackToLibrary] closes the comic and shows the library folder it's in (from the
+ * end-of-comic panel).
+ */
 @Composable
-fun ReaderScreen(state: ReaderState, viewModel: ReaderViewModel) {
+fun ReaderScreen(state: ReaderState, viewModel: ReaderViewModel, onBackToLibrary: () -> Unit) {
     var showControls by remember { mutableStateOf(false) }
 
     // Full screen while a comic is open, also in Edit panels. The system bars come and go with the controls.
@@ -106,6 +124,9 @@ fun ReaderScreen(state: ReaderState, viewModel: ReaderViewModel) {
     BackHandler { viewModel.close() }
     // Registered later, so it goes first: Back while zoomed goes back to the normal view.
     BackHandler(enabled = zoom.isZoomed) { zoom.reset() }
+    // And the end-of-comic panel, while it's up, before that: Back closes it, leaving the last page.
+    BackHandler(enabled = state.end != null) { viewModel.dismissEnd() }
+    LaunchedEffect(state.end != null) { if (state.end != null) showControls = false }
 
     // Gesture handlers outlive recompositions, so they read the latest direction through this.
     val rtl by rememberUpdatedState(state.direction == ReadingDirection.RightToLeft)
@@ -229,6 +250,22 @@ fun ReaderScreen(state: ReaderState, viewModel: ReaderViewModel) {
                     .padding(16.dp),
             )
         }
+
+        // Kept while fading out, after the state has let go of it.
+        var shownEnd by remember { mutableStateOf<EndOfComic?>(null) }
+        LaunchedEffect(state.end) { state.end?.let { shownEnd = it } }
+        AnimatedVisibility(state.end != null, Modifier.fillMaxSize(), enter = fadeIn(), exit = fadeOut()) {
+            shownEnd?.let { end ->
+                EndPanel(
+                    title = state.title,
+                    end = end,
+                    loadCover = viewModel::cover,
+                    onReadNext = viewModel::readNext,
+                    onBackToLibrary = onBackToLibrary,
+                    onDismiss = viewModel::dismissEnd,
+                )
+            }
+        }
     }
 }
 
@@ -333,4 +370,97 @@ private fun systemEdgeZones(): EdgeInsets {
         right = insets.getRight(density, direction).toFloat(),
         bottom = insets.getBottom(density).toFloat(),
     )
+}
+
+/**
+ * Shown over the last page after going forward past it: the comic is finished, what to read next (the next
+ * comic in its folder, by name), and the way back to the library. Tapping outside closes it.
+ */
+@Composable
+private fun EndPanel(
+    title: String,
+    end: EndOfComic,
+    loadCover: suspend (String) -> ImageBitmap?,
+    onReadNext: () -> Unit,
+    onBackToLibrary: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val dismiss by rememberUpdatedState(onDismiss)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.6f))
+            // Every gesture on the dimmed page is the panel's: a tap closes it, and nothing reaches the page.
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown().consume()
+                    val up = waitForUpOrCancellation()
+                    if (up != null) {
+                        up.consume()
+                        dismiss()
+                    }
+                }
+            }
+            .windowInsetsPadding(WindowInsets.controlsOverPage)
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .widthIn(max = 400.dp)
+                .fillMaxWidth()
+                .background(BarColour, MaterialTheme.shapes.large)
+                .swallowTaps()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Column {
+                Text("Finished", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelLarge)
+                Text(
+                    title,
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontStyle = FontStyle.Italic,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            end.next?.let { next ->
+                val cover by produceState<ImageBitmap?>(null, next.bookId) { value = loadCover(next.bookId) }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.medium)
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .clickable(onClickLabel = "Read next", onClick = onReadNext)
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .width(56.dp)
+                            .aspectRatio(2f / 3f)
+                            .clip(MaterialTheme.shapes.extraSmall)
+                            .background(Color.White.copy(alpha = 0.12f)),
+                    ) {
+                        cover?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+                    }
+                    Column(Modifier.weight(1f).padding(start = 16.dp)) {
+                        Text("Read next", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            next.title,
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontStyle = FontStyle.Italic,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            OutlinedButton(onClick = onBackToLibrary, modifier = Modifier.fillMaxWidth()) {
+                Text("Back to library", color = Color.White)
+            }
+        }
+    }
 }
