@@ -10,6 +10,13 @@ import com.klakcodes.paneru.library.db.LibraryFileEntity
 import com.klakcodes.paneru.panels.PanelRect
 import com.klakcodes.paneru.panels.ReadingDirection.LeftToRight
 import com.klakcodes.paneru.panels.ReadingDirection.RightToLeft
+import com.klakcodes.paneru.settings.AnimationSpeed
+import com.klakcodes.paneru.settings.AppSettings
+import com.klakcodes.paneru.settings.BackupFrequency
+import com.klakcodes.paneru.settings.ColourChoice
+import com.klakcodes.paneru.settings.NewComicDirection
+import com.klakcodes.paneru.settings.TapZones
+import com.klakcodes.paneru.settings.ThemeMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -183,5 +190,64 @@ class BackupFormatTest {
         val backup = BackupFormat.fromRows(9, settings, emptyList(), books, emptyList(), emptyList(), emptyList(), sorts)
         assertEquals(listOf(true), backup.books.map { it.finished })
         assertEquals(listOf(Backup.Sort("content://tree/t", "Series", SortMode.DateAdded, true)), backup.sorts)
+    }
+
+    private val preferences = Backup.Preferences(
+        theme = ThemeMode.Dark,
+        colours = ColourChoice.Wallpaper,
+        keepScreenOn = false,
+        volumeKeys = true,
+        animationSpeed = AnimationSpeed.Fast,
+        tapZones = TapZones.LeftGoesBack,
+        newComicDirection = NewComicDirection.Manga,
+        backupFrequency = BackupFrequency.Weekly,
+        backupKeep = 30,
+    )
+
+    @Test
+    fun `the Settings screen's settings round trip`() {
+        val withPrefs = sample.copy(settings = settings.copy(preferences = preferences))
+        assertEquals(withPrefs, BackupFormat.parse(BackupFormat.write(withPrefs)))
+        // Still format 1: older versions read the settings they know and skip the rest.
+        assertTrue(BackupFormat.write(withPrefs).startsWith("{\"app\":\"Paneru\",\"format\":1,"))
+    }
+
+    @Test
+    fun `backups from before 0_4_0 keep the phone's settings`() {
+        // The sample has no Settings-screen settings, as a 0.3.0 backup wouldn't.
+        val text = BackupFormat.write(sample)
+        assertFalse("theme" in text)
+        val read = BackupFormat.parse(text).settings.preferences
+        assertEquals(Backup.Preferences(), read)
+        val phone = AppSettings(theme = ThemeMode.Light, volumeKeys = true, backupKeep = 5)
+        assertEquals(phone, read.applyTo(phone))
+    }
+
+    @Test
+    fun `restored settings replace the phone's, but not automatic backups' on-off`() {
+        val phone = AppSettings(autoBackup = true)
+        val restored = preferences.applyTo(phone)
+        assertEquals(
+            AppSettings(
+                theme = ThemeMode.Dark, colours = ColourChoice.Wallpaper, keepScreenOn = false, volumeKeys = true,
+                animationSpeed = AnimationSpeed.Fast, tapZones = TapZones.LeftGoesBack, newComicDirection = NewComicDirection.Manga,
+                autoBackup = true, backupFrequency = BackupFrequency.Weekly, backupKeep = 30,
+            ),
+            restored,
+        )
+        // And a backup taken from those settings holds every one of them.
+        assertEquals(preferences, Backup.Preferences.of(restored))
+    }
+
+    @Test
+    fun `a setting this version doesn't know is skipped, a damaged one refuses the backup`() {
+        val text = BackupFormat.write(sample.copy(settings = settings.copy(preferences = preferences)))
+        val newer = field(field(text, "\"theme\":\"Dark\"", "\"theme\":\"Sepia\""), "\"backupKeep\":30", "\"backupKeep\":7")
+        val read = BackupFormat.parse(newer).settings.preferences
+        assertEquals(preferences.copy(theme = null, backupKeep = null), read)
+        for ((from, to) in listOf("\"volumeKeys\":true" to "\"volumeKeys\":\"on\"", "\"tapZones\":\"LeftGoesBack\"" to "\"tapZones\":2")) {
+            val damaged = field(text, from, to)
+            assertEquals(from, BackupFormat.DAMAGED, assertThrows(BackupException::class.java) { BackupFormat.parse(damaged) }.message)
+        }
     }
 }

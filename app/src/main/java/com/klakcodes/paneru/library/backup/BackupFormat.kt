@@ -9,6 +9,14 @@ import com.klakcodes.paneru.library.db.LibraryFileEntity
 import com.klakcodes.paneru.library.db.PageLayoutEntity
 import com.klakcodes.paneru.panels.PanelRect
 import com.klakcodes.paneru.panels.ReadingDirection
+import com.klakcodes.paneru.settings.AnimationSpeed
+import com.klakcodes.paneru.settings.AppSettings
+import com.klakcodes.paneru.settings.BackupFrequency
+import com.klakcodes.paneru.settings.ColourChoice
+import com.klakcodes.paneru.settings.NewComicDirection
+import com.klakcodes.paneru.settings.TapZones
+import com.klakcodes.paneru.settings.ThemeMode
+import com.klakcodes.paneru.settings.enumOrNull
 
 /** Why a file can't be restored, in words for the reader. */
 class BackupException(message: String) : Exception(message)
@@ -23,7 +31,51 @@ data class Backup(
     /** How each library folder is sorted. [Sort.folderUri] and [Sort.path] are "" for the top level. Added in 0.3.0. */
     val sorts: List<Sort> = emptyList(),
 ) {
-    data class Settings(val wholePages: Boolean, val showOutlines: Boolean, val lastDirection: ReadingDirection)
+    data class Settings(
+        val wholePages: Boolean,
+        val showOutlines: Boolean,
+        val lastDirection: ReadingDirection,
+        /** The Settings screen's settings. Added in 0.4.0: all null in older backups. */
+        val preferences: Preferences = Preferences(),
+    )
+
+    /**
+     * The Settings screen's settings (see [AppSettings]). Each is null when the backup doesn't have it (made
+     * before 0.4.0, or a value from a newer version this one doesn't know), and then the phone's own is kept.
+     *
+     * Automatic backups' on/off and folder aren't here: the folder permission belongs to this phone.
+     */
+    data class Preferences(
+        val theme: ThemeMode? = null,
+        val colours: ColourChoice? = null,
+        val keepScreenOn: Boolean? = null,
+        val volumeKeys: Boolean? = null,
+        val animationSpeed: AnimationSpeed? = null,
+        val tapZones: TapZones? = null,
+        val newComicDirection: NewComicDirection? = null,
+        val backupFrequency: BackupFrequency? = null,
+        val backupKeep: Int? = null,
+    ) {
+        /** [current] with the settings this backup has. */
+        fun applyTo(current: AppSettings) = current.copy(
+            theme = theme ?: current.theme,
+            colours = colours ?: current.colours,
+            keepScreenOn = keepScreenOn ?: current.keepScreenOn,
+            volumeKeys = volumeKeys ?: current.volumeKeys,
+            animationSpeed = animationSpeed ?: current.animationSpeed,
+            tapZones = tapZones ?: current.tapZones,
+            newComicDirection = newComicDirection ?: current.newComicDirection,
+            backupFrequency = backupFrequency ?: current.backupFrequency,
+            backupKeep = backupKeep ?: current.backupKeep,
+        )
+
+        companion object {
+            fun of(s: AppSettings) = Preferences(
+                s.theme, s.colours, s.keepScreenOn, s.volumeKeys, s.animationSpeed, s.tapZones, s.newComicDirection,
+                s.backupFrequency, s.backupKeep,
+            )
+        }
+    }
 
     data class Folder(val uri: String, val name: String)
 
@@ -55,7 +107,10 @@ data class Backup(
  */
 object BackupFormat {
 
-    /** The format this version writes, and the newest it reads. */
+    /**
+     * The format this version writes, and the newest it reads. Fields added since (finished and sorts in
+     * 0.3.0, the Settings screen's settings in 0.4.0) are optional, so older versions still read new backups.
+     */
     const val VERSION = 1
 
     private const val APP = "Paneru"
@@ -107,11 +162,11 @@ object BackupFormat {
             "app" to APP,
             "format" to VERSION,
             "createdAt" to backup.createdAt,
-            "settings" to linkedMapOf(
+            "settings" to linkedMapOf<String, Any?>(
                 "wholePages" to backup.settings.wholePages,
                 "showOutlines" to backup.settings.showOutlines,
                 "lastDirection" to backup.settings.lastDirection.name,
-            ),
+            ).apply { putAll(writePreferences(backup.settings.preferences)) },
             "folders" to backup.folders.map { linkedMapOf("uri" to it.uri, "name" to it.name) },
             "books" to backup.books.map { b ->
                 linkedMapOf(
@@ -139,6 +194,19 @@ object BackupFormat {
             },
         ),
     )
+
+    /** The preferences that are set, by key (missing ones are left out). */
+    private fun writePreferences(p: Backup.Preferences): Map<String, Any> = listOfNotNull(
+        p.theme?.let { "theme" to it.name },
+        p.colours?.let { "colours" to it.name },
+        p.keepScreenOn?.let { "keepScreenOn" to it },
+        p.volumeKeys?.let { "volumeKeys" to it },
+        p.animationSpeed?.let { "animationSpeed" to it.name },
+        p.tapZones?.let { "tapZones" to it.name },
+        p.newComicDirection?.let { "newComicDirection" to it.name },
+        p.backupFrequency?.let { "backupFrequency" to it.name },
+        p.backupKeep?.let { "backupKeep" to it },
+    ).toMap()
 
     /**
      * Reads a backup, checking all of it first: anything wrong refuses the whole file, so a restore never
@@ -176,6 +244,7 @@ object BackupFormat {
                 wholePages = settings.bool("wholePages"),
                 showOutlines = settings.bool("showOutlines"),
                 lastDirection = direction(settings["lastDirection"]) ?: throw BadField("lastDirection"),
+                preferences = readPreferences(settings),
             ),
             folders = root.list("folders").map { val f = it.asObj(); Backup.Folder(f.string("uri"), f.string("name")) },
             books = books,
@@ -183,6 +252,25 @@ object BackupFormat {
             sorts = (root["sorts"] ?: emptyList<Any>()).let { it as? List<*> ?: throw BadField("sorts") }.mapNotNull { readSort(it.asObj()) },
         )
     }
+
+    /**
+     * The Settings screen's settings (optional, added in 0.4.0). A value of the wrong type is damage; a name this
+     * version doesn't know (from a newer one) is skipped, keeping the phone's own.
+     */
+    private fun readPreferences(s: Map<*, *>) = Backup.Preferences(
+        theme = s.optionalName("theme")?.let { enumOrNull<ThemeMode>(it) },
+        colours = s.optionalName("colours")?.let { enumOrNull<ColourChoice>(it) },
+        keepScreenOn = s.optionalBool("keepScreenOn"),
+        volumeKeys = s.optionalBool("volumeKeys"),
+        animationSpeed = s.optionalName("animationSpeed")?.let { enumOrNull<AnimationSpeed>(it) },
+        tapZones = s.optionalName("tapZones")?.let { enumOrNull<TapZones>(it) },
+        newComicDirection = s.optionalName("newComicDirection")?.let { enumOrNull<NewComicDirection>(it) },
+        backupFrequency = s.optionalName("backupFrequency")?.let { enumOrNull<BackupFrequency>(it) },
+        backupKeep = if (s.containsKey("backupKeep")) AppSettings.validKeep(s.long("backupKeep")) else null,
+    )
+
+    private fun Map<*, *>.optionalName(key: String): String? = if (containsKey(key)) string(key) else null
+    private fun Map<*, *>.optionalBool(key: String): Boolean? = if (containsKey(key)) bool(key) else null
 
     private fun readSort(s: Map<*, *>): Backup.Sort? {
         val mode = SortMode.entries.firstOrNull { it.name == s.string("mode") } ?: return null
