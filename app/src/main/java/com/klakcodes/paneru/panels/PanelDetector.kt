@@ -16,10 +16,15 @@ package com.klakcodes.paneru.panels
  *     no clean gutter is found, rows and then columns are looked for again, allowing a gutter to be partly
  *     blocked as long as it runs between panel borders and nothing crossing it is shaped like a panel (see
  *     [bubbleGutters]). Bubble-crossed rows are tried before clean columns, to keep rows-first order.
+ *     Last, rows and then columns are looked for along straight lines that may tilt a little and may be blocked
+ *     in short stretches: slanted or staggered gutters, and thin art or torn panel edges running across a
+ *     gutter (see [tiltedGutters]).
  *  5. A region that can't be cut any further is checked once more for separate shapes:
  *     slanted or irregular panels have no straight gutter, but each one is its own
  *     connected blob of ink. If the region splits cleanly into a few big blobs, each
  *     blob becomes a panel; otherwise the region is a single panel.
+ *  6. Text pages, credits and covers: if at most one of the regions found is solid art (the rest being
+ *     lettering, which is all thin strokes), the page is shown whole.
  *
  * Because rows are always handled before columns, the order in which panels come out
  * of the recursion is already the reading order for most grid layouts.
@@ -67,6 +72,21 @@ class PanelDetector(private val config: Config = Config()) {
          * page's longer side): a stretch of gutter trapped between two bubbles. A panel's sky is far thicker.
          */
         val maxGutterFraction: Float = 0.04f,
+        /**
+         * Text pages: everything that isn't page background is eroded by this share of the page's longer side.
+         * Lettering (thin strokes) leaves nothing; panels and solid art leave a core.
+         */
+        val erodeFraction: Float = 0.01f,
+        /** A region is art, not lettering, if at least this share of it survives the erosion. */
+        val minSolidShare: Float = 0.05f,
+        /**
+         * Tilted gutters: a straight line across the region whose ends may differ by up to this share of its
+         * length (slanted or slightly staggered gutters) still counts as a gutter if at most [maxTiltBlock] of
+         * it is blocked (thin art or a torn edge across it), with no blocked stretch longer than [maxTiltRun].
+         */
+        val maxTilt: Float = 0.025f,
+        val maxTiltBlock: Float = 0.1f,
+        val maxTiltRun: Float = 0.1f,
     )
 
     fun detect(image: GrayImage, direction: ReadingDirection): PageLayout {
@@ -83,14 +103,22 @@ class PanelDetector(private val config: Config = Config()) {
         val minGap = maxOf(2, (config.minGapFraction * longSide).toInt())
         val minArea = config.minPanelAreaFraction * w * h
         val outside = outsideMask(ink, w, h)
-        val open = openMask(ink, outside, w, h, maxThin = maxOf(minGap, (config.maxGutterFraction * longSide).toInt()))
+        val maxThin = maxOf(minGap, (config.maxGutterFraction * longSide).toInt())
+        val open = openMask(ink, outside, w, h, maxThin = maxThin)
         val cuts = mutableListOf<Region>()
-        cut(Masks(ink, outside, open), w, Region(0, 0, w, h), direction, minGap, depth = 0, out = cuts)
-        val regions = cuts.flatMap { splitIntoBlobs(ink, w, it, direction, minArea) }
+        cut(Masks(ink, outside, open, maxThin, minTiltLength = longSide / 4), w, Region(0, 0, w, h), direction, minGap, depth = 0, out = cuts)
+        val radius = maxOf(2, (config.erodeFraction * longSide).toInt())
+        val solid = BooleanArray(w * h) { !outside[it] }
+        val core = erode(solid, w, h, radius)
+        val regions = cuts.flatMap {
+            splitIntoBlobs(ink, w, it, direction, minArea) ?: listOf(it)
+        }.filter { it.area >= minArea }
+
+        // Text pages, credits and covers: at most one region is solid art, the rest is lettering. Show it whole.
+        if (regions.count { coreShare(core, w, it) >= config.minSolidShare } <= 1) return PageLayout.fullPage()
 
         val pad = (config.paddingFraction * longSide).toInt()
         val panels = regions
-            .filter { it.area >= minArea }
             .map { r ->
                 PanelRect(
                     left = (r.x0 - pad).coerceAtLeast(0).toFloat() / w,
@@ -108,7 +136,7 @@ class PanelDetector(private val config: Config = Config()) {
      * What the detector knows about each pixel. [outside]: page background connected to the page edge.
      * [open]: [outside], plus thin walled-in background (gutter trapped between bubbles).
      */
-    private class Masks(val ink: BooleanArray, val outside: BooleanArray, val open: BooleanArray)
+    private class Masks(val ink: BooleanArray, val outside: BooleanArray, val open: BooleanArray, val maxThin: Int, val minTiltLength: Int)
 
     private fun cut(
         masks: Masks,
@@ -144,6 +172,10 @@ class PanelDetector(private val config: Config = Config()) {
         if (columns.size > 1) return cutColumns(columns)
         val bubbleColumns = bubbleGutters(masks, w, r, horizontalLines = false, minGap = minGap)
         if (bubbleColumns.size > 1) return cutColumns(bubbleColumns)
+        val tiltedRows = tiltedGutters(masks, w, r, horizontalLines = true, minGap = minGap)
+        if (tiltedRows.size > 1) return cutRows(tiltedRows)
+        val tiltedColumns = tiltedGutters(masks, w, r, horizontalLines = false, minGap = minGap)
+        if (tiltedColumns.size > 1) return cutColumns(tiltedColumns)
 
         out += r
     }
@@ -313,6 +345,88 @@ class PanelDetector(private val config: Config = Config()) {
     }
 
     /**
+     * Gutters that aren't quite straight or quite clear: straight lines across [r] that may tilt a little
+     * ([Config.maxTilt]) and may be blocked in short stretches by thin art or torn panel edges. Only page background
+     * ([Masks.open]: connected to the page edge, or a thin stretch walled in between two crossings) is gutter, so a
+     * line can't run through a panel's white interior. Each gutter
+     * is where good lines bunch up; the parts between them overlap by the tilt, so neither side is clipped.
+     * Returns the whole region as one span when there are none.
+     */
+    private fun tiltedGutters(masks: Masks, w: Int, r: Region, horizontalLines: Boolean, minGap: Int): List<Span> {
+        val open = masks.open
+        val maxThick = masks.maxThin
+        val lineCount = if (horizontalLines) r.height else r.width
+        val length = if (horizontalLines) r.width else r.height
+        val offset = if (horizontalLines) r.y0 else r.x0
+        val whole = listOf(Span(offset, offset + lineCount))
+        val maxShift = (config.maxTilt * length).toInt()
+        // Short lines pass through light art by chance: only long ones (a quarter of the page or more) are tried.
+        if (lineCount < 3 || length < masks.minTiltLength || maxShift < 1) return whole
+        val maxBlocked = (config.maxTiltBlock * length).toInt()
+        val maxRun = (config.maxTiltRun * length).toInt()
+
+        // For each starting line, the least blocked tilt that qualifies (its lowest and highest line), if any.
+        val low = IntArray(lineCount) { -1 }
+        val high = IntArray(lineCount)
+        val blockedBy = IntArray(lineCount) { Int.MAX_VALUE }
+        for (start in 0 until lineCount) {
+            for (shift in -maxShift..maxShift) {
+                val end = start + shift
+                if (end < 0 || end >= lineCount) continue
+                var blocked = 0
+                var run = 0
+                var pos = 0
+                while (pos < length) {
+                    val line = start + shift * pos / length
+                    val i = if (horizontalLines) (r.y0 + line) * w + r.x0 + pos else (r.y0 + pos) * w + r.x0 + line
+                    if (open[i]) run = 0 else {
+                        blocked++
+                        run++
+                        if (blocked > maxBlocked || run > maxRun) break
+                    }
+                    pos++
+                }
+                if (pos == length && blocked < blockedBy[start]) {
+                    blockedBy[start] = blocked
+                    low[start] = minOf(start, end)
+                    high[start] = maxOf(start, end) + 1
+                }
+            }
+        }
+
+        val minSide = maxOf(minGap, (config.minBubbleSideFraction * lineCount).toInt())
+        val gutters = mutableListOf<Span>()
+        var line = 0
+        while (line < lineCount) {
+            if (low[line] < 0) { line++; continue }
+            val first = line
+            while (line < lineCount && low[line] >= 0) line++
+            // A gutter is thin, with panels close on both sides. A thick band is background colour in the art.
+            // The part before it ends where its first line dips furthest; the part after starts where its last
+            // line rises furthest (the two overlap when the gutter is thin and tilted).
+            if (line - first <= maxThick) gutters += Span(high[first], low[line - 1])
+        }
+        // Keep gutters that leave enough on each side, and aren't just the margin at the region's edge.
+        val kept = mutableListOf<Span>()
+        var contentStart = 0
+        for (g in gutters) {
+            if (minOf(g.start, g.end) - contentStart >= minSide && lineCount - maxOf(g.start, g.end) >= minSide) {
+                kept += g
+                contentStart = g.end
+            }
+        }
+        if (kept.isEmpty()) return whole
+        val spans = mutableListOf<Span>()
+        var from = 0
+        for (g in kept) {
+            spans += Span(offset + from, offset + g.start)
+            from = g.end
+        }
+        spans += Span(offset + from, offset + lineCount)
+        return spans
+    }
+
+    /**
      * Splits [r] along one axis into runs of lines that contain ink.
      * Returns each run as a [Span] in page pixels.
      * Blank stretches thinner than [minGap] are treated as part of the art, not as gutters.
@@ -370,8 +484,8 @@ class PanelDetector(private val config: Config = Config()) {
      * Splits [r] into its large connected blobs of ink, in reading order, if they look like panels.
      * Returns `listOf(r)` when they don't.
      */
-    private fun splitIntoBlobs(ink: BooleanArray, w: Int, r: Region, direction: ReadingDirection, minArea: Float): List<Region> {
-        if (r.area < 2 * minArea) return listOf(r)
+    private fun splitIntoBlobs(ink: BooleanArray, w: Int, r: Region, direction: ReadingDirection, minArea: Float): List<Region>? {
+        if (r.area < 2 * minArea) return null
 
         // Flood-fill each blob of ink (8-connected) and record its bounding box.
         val seen = BooleanArray(r.width * r.height)
@@ -407,17 +521,57 @@ class PanelDetector(private val config: Config = Config()) {
 
         // Drop blobs that sit inside a bigger one (art inside a panel border).
         val outer = boxes.filter { b -> boxes.none { o -> o !== b && o.area > b.area && b.overlap(o) > 0.8f * b.area } }
-        if (outer.size < 2) return listOf(r)
-        if (outer.sumOf { it.area } < config.minBlobCoverage * r.area) return listOf(r)
+        if (outer.size < 2) return null
+        if (outer.sumOf { it.area } < config.minBlobCoverage * r.area) return null
         for (i in outer.indices) for (j in i + 1 until outer.size) {
             val a = outer[i]
             val b = outer[j]
-            if (a.overlap(b) > config.maxBlobOverlap * minOf(a.area, b.area)) return listOf(r)
+            if (a.overlap(b) > config.maxBlobOverlap * minOf(a.area, b.area)) return null
         }
         // Pixel coordinates are fine here: the reading-order rules don't depend on scale.
         return ReadingOrder.sortBy(outer, direction) {
             PanelRect(it.x0.toFloat(), it.y0.toFloat(), it.x1.toFloat(), it.y1.toFloat())
         }
+    }
+
+    /** The share of [r] that is solid core. */
+    private fun coreShare(core: BooleanArray, w: Int, r: Region): Float {
+        var n = 0L
+        for (y in r.y0 until r.y1) for (x in r.x0 until r.x1) if (core[y * w + x]) n++
+        return n.toFloat() / r.area
+    }
+
+    /**
+     * Erodes [mask] by a square of half-size [radius]: a pixel stays only if every pixel within [radius] of it
+     * (along both axes) is set. Beyond the page edge counts as set, so art bleeding off the page isn't eaten.
+     * Two passes of running counts, so the cost doesn't depend on [radius].
+     */
+    private fun erode(mask: BooleanArray, w: Int, h: Int, radius: Int): BooleanArray {
+        val rows = BooleanArray(w * h)
+        for (y in 0 until h) {
+            val base = y * w
+            // Distance to the nearest unset pixel on the left and on the right.
+            var gap = Int.MAX_VALUE / 2
+            val left = IntArray(w)
+            for (x in 0 until w) { gap = if (mask[base + x]) gap + 1 else 0; left[x] = gap }
+            gap = Int.MAX_VALUE / 2
+            for (x in w - 1 downTo 0) {
+                gap = if (mask[base + x]) gap + 1 else 0
+                rows[base + x] = left[x] > radius && gap > radius
+            }
+        }
+        val out = BooleanArray(w * h)
+        val up = IntArray(h)
+        for (x in 0 until w) {
+            var gap = Int.MAX_VALUE / 2
+            for (y in 0 until h) { gap = if (rows[y * w + x]) gap + 1 else 0; up[y] = gap }
+            gap = Int.MAX_VALUE / 2
+            for (y in h - 1 downTo 0) {
+                gap = if (rows[y * w + x]) gap + 1 else 0
+                out[y * w + x] = up[y] > radius && gap > radius
+            }
+        }
+        return out
     }
 
     /** The most common brightness around the page edge, which is almost always the gutter colour. */

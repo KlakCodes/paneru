@@ -251,6 +251,59 @@ class PanelDetectorTest {
         assertPanels(page, detector.detect(page.image(), ReadingDirection.LeftToRight), listOf(0, 1, 2))
     }
 
+    @Test
+    fun `a page of text is shown whole`() {
+        // Light lettering on a dark page, in three blocks: an essay or letters page.
+        val page = TestPage(800, 1200, paper = 20, inkColour = 230)
+        page.text(80, 150, 720, 260)
+        page.text(80, 330, 720, 440)
+        page.text(80, 520, 720, 700)
+
+        assertTrue(detector.detect(page.image(), ReadingDirection.LeftToRight).isFullPage)
+    }
+
+    @Test
+    fun `a credits page with one picture is shown whole`() {
+        val page = TestPage(800, 1200)
+        page.panel(100, 100, 700, 500)
+        page.text(100, 580, 700, 760)
+        page.text(100, 840, 400, 1000)
+
+        assertTrue(detector.detect(page.image(), ReadingDirection.LeftToRight).isFullPage)
+    }
+
+    @Test
+    fun `lettering beside two panels does not make it a text page`() {
+        val page = TestPage(800, 1200)
+        page.panel(40, 40, 760, 500)
+        page.panel(40, 520, 760, 980)
+        page.text(80, 1020, 720, 1140)
+
+        assertFalse(detector.detect(page.image(), ReadingDirection.LeftToRight).isFullPage)
+    }
+
+    @Test
+    fun `a slightly slanted gutter crossed by thin art still separates the rows`() {
+        // No straight line runs along the gutter, and two thin strokes (tentacles, a torn edge) bridge it.
+        val page = TestPage(800, 1200)
+        page.slantedPair(40, 40, 760, 1160, rise = 14)
+        page.fill(250, 570, 256, 636, page.inkColour)
+        page.fill(520, 565, 526, 631, page.inkColour)
+
+        assertPanels(page, detector.detect(page.image(), ReadingDirection.LeftToRight), listOf(0, 1))
+    }
+
+    @Test
+    fun `a band of background colour inside a splash is not a tilted gutter`() {
+        // Borderless art on the page colour, with a wide stripe of that colour across it: too thick to be a gutter.
+        val page = TestPage(800, 1200)
+        page.fill(40, 40, 760, 1160, 90)
+        page.fill(40, 560, 760, 640, page.paper)
+        page.fill(300, 540, 306, 660, page.inkColour)
+
+        assertTrue(detector.detect(page.image(), ReadingDirection.LeftToRight).let { it.isFullPage || it.panels.size == 2 })
+    }
+
     /** Checks that [layout] found exactly the drawn panels, in the given order (indices into [TestPage.drawn]). */
     private fun assertPanels(page: TestPage, layout: PageLayout, expectedOrder: List<Int>) {
         assertEquals("panel count: ${layout.panels}", expectedOrder.size, layout.panels.size)
@@ -294,10 +347,10 @@ class TestPage(val width: Int, val height: Int, val paper: Int = 255, val inkCol
         drawn += rect(x0, y0, x1, y1)
     }
 
-    /** Two bordered panels stacked in the rectangle, split by a sloping gutter 16px thick. */
-    fun slantedPair(x0: Int, y0: Int, x1: Int, y1: Int) {
+    /** Two bordered panels stacked in the rectangle, split by a gutter 16px thick that slopes up by [rise] px across the width. */
+    fun slantedPair(x0: Int, y0: Int, x1: Int, y1: Int, rise: Int = 60) {
         val mid = (y0 + y1) / 2
-        fun cutY(x: Int) = mid + 30 - 60 * (x - x0) / (x1 - x0) // slopes up by 60px across the width
+        fun cutY(x: Int) = mid + rise / 2 - rise * (x - x0) / (x1 - x0)
         for (x in x0 until x1) {
             val c = cutY(x)
             for (y in y0 until y1) {
@@ -338,6 +391,20 @@ class TestPage(val width: Int, val height: Int, val paper: Int = 255, val inkCol
         fill(x0, y0, x1, y1, inkColour)
         fill(x0 + 3, y0 + 3, x1 - 3, y1 - 3, paper)
         fill(x0 + 10, (y0 + y1) / 2 - 2, x1 - 10, (y0 + y1) / 2 + 2, inkColour)
+    }
+
+    /** Lines of "words" (bars 5px tall, 4px apart) filling the rectangle: lettering, all thin strokes. */
+    fun text(x0: Int, y0: Int, x1: Int, y1: Int) {
+        var y = y0
+        while (y + 5 <= y1) {
+            var x = x0
+            while (x < x1) {
+                val word = 30 + random.nextInt(60)
+                fill(x, y, minOf(x + word, x1), y + 5, inkColour)
+                x += word + 12
+            }
+            y += 9
+        }
     }
 
     /** Borderless art filling the whole rectangle. */
