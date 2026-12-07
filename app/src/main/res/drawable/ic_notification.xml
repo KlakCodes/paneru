@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Status bar icon: the icon's red panel with パ cut out of it (even-odd fill), in one colour. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="36"
+    android:viewportHeight="36">
+    <group
+        android:translateX="-49.5"
+        android:translateY="-22">
+        <path
+            android:fillType="evenOdd"
+            android:pathData="M56.5,25h22a3.5,3.5 0,0 1,3.5 3.5v23a3.5,3.5 0,0 1,-3.5 3.5h-22a3.5,3.5 0,0 1,-3.5 -3.5v-23a3.5,3.5 0,0 1,3.5 -3.5z M74.21 32.96C74.21 32.33 74.74 31.8 75.37 31.8C76 31.8 76.53 32.33 76.53 32.96C76.53 33.59 76 34.12 75.37 34.12C74.74 34.12 74.21 33.59 74.21 32.96ZM72.66 32.96C72.66 34.45 73.88 35.67 75.37 35.67C76.86 35.67 78.08 34.45 78.08 32.96C78.08 31.47 76.86 30.25 75.37 30.25C73.88 30.25 72.66 31.47 72.66 32.96ZM60.35 42.03C59.59 44.02 58.27 46.41 56.92 48.18L60.66 49.75C61.75 48.18 63.11 45.55 63.87 43.37C64.55 41.44 65.36 38.58 65.66 36.94C65.75 36.44 66.06 35.12 66.25 34.43L62.38 33.62C62.12 36.55 61.34 39.5 60.35 42.03ZM71.15 41.79C72 44.18 72.68 46.82 73.32 49.62L77.27 48.33C76.66 46.06 75.5 42.49 74.78 40.61C74.01 38.62 72.46 35.06 71.52 33.31L67.98 34.45C68.9 36.13 70.34 39.48 71.15 41.79Z "
+            android:fillColor="#FFFFFFFF" />
+    </group>
+</vector>

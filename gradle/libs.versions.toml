@@ -17,6 +17,8 @@ junrar = "7.5.5"
 # CB7: Apache Commons Compress reads 7z; XZ for Java supplies LZMA and LZMA2, which most 7z files use.
 commonsCompress = "1.27.1"
 xz = "1.10"
+# Automatic backups. Same version as BearInMind.
+work = "2.10.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -38,6 +40,7 @@ junit = { group = "junit", name = "junit", version.ref = "junit" }
 junrar = { group = "com.github.junrar", name = "junrar", version.ref = "junrar" }
 commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commonsCompress" }
 xz = { group = "org.tukaani", name = "xz", version.ref = "xz" }
+androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "work" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

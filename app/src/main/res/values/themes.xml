@@ -1,5 +1,8 @@
 <resources>
-    <style name="Theme.Paneru" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@android:color/black</item>
+    <!-- Only seen while the app starts: Compose draws everything after that (ui/theme/Theme.kt). -->
+    <style name="Theme.Paneru.Base" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/paneru_cream</item>
     </style>
+
+    <style name="Theme.Paneru" parent="Theme.Paneru.Base" />
 </resources>

@@ -1,3 +1,6 @@
 <resources>
+    <!-- Paneru's palette (see ui/theme/Colours.kt). The launcher icon's background is the cream paper. -->
     <color name="ic_launcher_background">#F7F3EA</color>
+    <color name="paneru_cream">#F7F3EA</color>
+    <color name="paneru_ink">#141413</color>
 </resources>

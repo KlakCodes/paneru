@@ -67,9 +67,10 @@ import com.klakcodes.paneru.panels.PagePoint
 import com.klakcodes.paneru.panels.PanelEditSession
 import com.klakcodes.paneru.panels.PanelEdits
 import com.klakcodes.paneru.panels.PanelRect
+import com.klakcodes.paneru.ui.theme.PaneruColours
 import kotlin.math.roundToInt
 
-private val EditBarColour = Color(0xF0141218)
+private val EditBarColour = PaneruColours.ReaderBar
 private val SelectedColour = Color(0xFFFFC94D)
 private val PlacedColour = Color(0xFF5BD68A)
 
@@ -300,7 +301,7 @@ private fun EditToolbar(editor: PanelEditSession, viewModel: ReaderViewModel, on
     ) {
         Text(
             hint(editor),
-            color = Color.White,
+            color = MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
         )
@@ -365,13 +366,13 @@ private fun ToolButton(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    val tint = if (enabled) Color.White else Color.White.copy(alpha = 0.35f)
+    val tint = MaterialTheme.colorScheme.onSurface.let { if (enabled) it else it.copy(alpha = 0.38f) }
     Column(
         Modifier
             .widthIn(min = 64.dp)
             .heightIn(min = 56.dp)
             .clip(MaterialTheme.shapes.small)
-            .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else Color.Transparent)
+            .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
             .semantics { this.selected = selected }
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 6.dp),

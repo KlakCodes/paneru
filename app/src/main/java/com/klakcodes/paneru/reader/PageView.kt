@@ -28,9 +28,15 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.klakcodes.paneru.panels.PanelRect
+import com.klakcodes.paneru.settings.scaledMillis
+import com.klakcodes.paneru.ui.theme.PaneruColours
 import kotlin.math.roundToInt
 
-internal val OutlineColour = Color(0xFFFF3D7F)
+/** Detected-panel outlines: the icon's red, with white numbers. */
+internal val OutlineColour = PaneruColours.Red
+/** The camera's glide between panels at normal speed. */
+internal const val CAMERA_MILLIS = 380
+
 private val OutlineLabelStyle = TextStyle(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
 
 /**
@@ -42,6 +48,7 @@ private val OutlineLabelStyle = TextStyle(color = Color.White, fontSize = 14.sp,
  * @param outlines if not null, draws these panel boxes with their reading-order numbers (for checking detection).
  * @param maxScale the most screen pixels per page-bitmap pixel before the page looks soft (limits zooming in).
  * @param sharper a sharper copy of part of the page, drawn over it.
+ * @param motionScale how long the camera's glide takes, as a multiple of [CAMERA_MILLIS] (0: it jumps).
  * @param onGeometry told the page's geometry each time it's drawn, for the zoom gestures.
  */
 @Composable
@@ -54,14 +61,15 @@ fun PageView(
     zoom: Zoom = Zoom.None,
     maxScale: Float = Float.POSITIVE_INFINITY,
     sharper: SharperArea? = null,
+    motionScale: Float = 1f,
     onGeometry: ((ZoomGeometry) -> Unit)? = null,
 ) {
     val camera by animateRectAsState(
         targetValue = Rect(focus.left, focus.top, focus.right, focus.bottom),
-        animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = scaledMillis(CAMERA_MILLIS, motionScale), easing = FastOutSlowInEasing),
         label = "camera",
     )
-    val dim by animateFloatAsState(if (spotlight) 0.88f else 0f, tween(300), label = "spotlight")
+    val dim by animateFloatAsState(if (spotlight) 0.88f else 0f, tween(scaledMillis(300, motionScale)), label = "spotlight")
     val textMeasurer = rememberTextMeasurer()
     // In full screen the page may be drawn under the camera hole, but it's fitted clear of it.
     val cutout = WindowInsets.displayCutout

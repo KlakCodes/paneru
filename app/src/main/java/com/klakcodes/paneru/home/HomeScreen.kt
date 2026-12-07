@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -56,7 +57,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -76,6 +76,7 @@ import com.klakcodes.paneru.library.db.FolderEntity
 import com.klakcodes.paneru.library.db.LibraryEntry
 import com.klakcodes.paneru.library.readFraction
 import com.klakcodes.paneru.library.status
+import com.klakcodes.paneru.ui.theme.PaneruColours
 
 /** What the home screen can ask for. Kept together so the screen's signature stays readable. */
 class HomeActions(
@@ -100,6 +101,7 @@ class HomeActions(
     val onRelink: (Backup.Folder) -> Unit,
     val onDismissRelink: () -> Unit,
     val onDismissBackupNotice: () -> Unit,
+    val onSettings: () -> Unit,
     /** Where a folder's grid was scrolled to (first item, offset), and remembering it. */
     val savedScroll: (FolderKey) -> Pair<Int, Int>,
     val saveScroll: (FolderKey, Int, Int) -> Unit,
@@ -139,11 +141,16 @@ fun HomeScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Text(
-                        if (library.canGoUp && listing != null) listing.name else "Paneru",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (library.canGoUp && listing != null) {
+                        Text(listing.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    } else {
+                        // At the top: the icon's red panel with パ, then the name.
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Image(painterResource(R.drawable.ic_pa_mark), contentDescription = null, modifier = Modifier.size(26.dp, 27.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text("Paneru", maxLines = 1)
+                        }
+                    }
                 },
                 navigationIcon = {
                     if (library.canGoUp) {
@@ -184,6 +191,11 @@ fun HomeScreen(
                             DropdownMenuItem(
                                 text = { Text("Restore from backup") },
                                 onClick = { showMenu = false; confirmRestore = true },
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("Settings") },
+                                onClick = { showMenu = false; actions.onSettings() },
                             )
                         }
                     }
@@ -604,11 +616,11 @@ private fun FolderTile(
                 Icon(
                     painterResource(R.drawable.ic_folder),
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = PaneruColours.Cream,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(6.dp)
-                        .background(Color.Black.copy(alpha = 0.65f), MaterialTheme.shapes.extraSmall)
+                        .background(PaneruColours.Ink.copy(alpha = 0.8f), MaterialTheme.shapes.extraSmall)
                         .padding(4.dp)
                         .size(16.dp),
                 )

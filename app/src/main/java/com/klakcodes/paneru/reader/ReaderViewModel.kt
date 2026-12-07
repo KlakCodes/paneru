@@ -212,7 +212,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 savedLayouts = saved.layouts
                 knownFinished = if (saved.finished) book.id else null
 
-                val direction = saved.direction ?: store.lastDirection
+                // A comic opened for the first time starts in the direction chosen in Settings.
+                val direction = saved.direction ?: store.settings.value.newComicDirection.resolve(store.lastDirection)
                 val startPage = saved.page.coerceIn(0, opened.pageCount - 1)
                 store.lastBook = ReadingStore.LastBook(book.id, opened.title, book.libraryUri)
                 store.wasReading = true

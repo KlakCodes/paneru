@@ -1,13 +1,28 @@
 package com.klakcodes.paneru.library
 
+import android.annotation.SuppressLint
 import android.content.Context
 import com.klakcodes.paneru.library.backup.Backup
 import com.klakcodes.paneru.library.backup.Json
 import com.klakcodes.paneru.panels.ReadingDirection
+import com.klakcodes.paneru.settings.AnimationSpeed
+import com.klakcodes.paneru.settings.AppSettings
+import com.klakcodes.paneru.settings.AutoBackupState
+import com.klakcodes.paneru.settings.BackupFrequency
+import com.klakcodes.paneru.settings.ColourChoice
+import com.klakcodes.paneru.settings.NewComicDirection
+import com.klakcodes.paneru.settings.TapZones
+import com.klakcodes.paneru.settings.ThemeMode
+import com.klakcodes.paneru.settings.enumOrNull
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.updateAndGet
 
 /**
- * App-wide reader settings, in SharedPreferences: the comic kept for "Continue reading", whether a comic
- * was open, the view settings and the direction new comics start with.
+ * App-wide settings, in SharedPreferences: the comic kept for "Continue reading", whether a comic was open,
+ * the view settings, the last direction chosen, the Settings screen ([settings]) and automatic backups
+ * ([autoBackup]).
  *
  * Everything about a single comic (position, direction, edited panels) lives in Room; see [BookStore].
  */
@@ -62,6 +77,78 @@ class ReadingStore(context: Context) {
         }
         set(value) = prefs.edit().putString(KEY_RELINK, Json.write(value.map { mapOf("uri" to it.uri, "name" to it.name) })).apply()
 
+    private val _settings = MutableStateFlow(readSettings())
+
+    /** The Settings screen's settings. */
+    val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    /** Changes the settings, saving them at once. */
+    fun updateSettings(change: (AppSettings) -> AppSettings) {
+        val s = _settings.updateAndGet(change)
+        prefs.edit()
+            .putString(KEY_THEME, s.theme.name)
+            .putString(KEY_COLOURS, s.colours.name)
+            .putBoolean(KEY_KEEP_SCREEN_ON, s.keepScreenOn)
+            .putBoolean(KEY_VOLUME_KEYS, s.volumeKeys)
+            .putString(KEY_ANIMATION_SPEED, s.animationSpeed.name)
+            .putString(KEY_TAP_ZONES, s.tapZones.name)
+            .putString(KEY_NEW_DIRECTION, s.newComicDirection.name)
+            .putBoolean(KEY_AUTO_BACKUP, s.autoBackup)
+            .putString(KEY_BACKUP_FREQUENCY, s.backupFrequency.name)
+            .putInt(KEY_BACKUP_KEEP, s.backupKeep)
+            .apply()
+    }
+
+    private fun readSettings(): AppSettings {
+        val d = AppSettings()
+        return AppSettings(
+            theme = enumOrNull<ThemeMode>(prefs.getString(KEY_THEME, null)) ?: d.theme,
+            colours = enumOrNull<ColourChoice>(prefs.getString(KEY_COLOURS, null)) ?: d.colours,
+            keepScreenOn = prefs.getBoolean(KEY_KEEP_SCREEN_ON, d.keepScreenOn),
+            volumeKeys = prefs.getBoolean(KEY_VOLUME_KEYS, d.volumeKeys),
+            animationSpeed = enumOrNull<AnimationSpeed>(prefs.getString(KEY_ANIMATION_SPEED, null)) ?: d.animationSpeed,
+            tapZones = enumOrNull<TapZones>(prefs.getString(KEY_TAP_ZONES, null)) ?: d.tapZones,
+            newComicDirection = enumOrNull<NewComicDirection>(prefs.getString(KEY_NEW_DIRECTION, null)) ?: d.newComicDirection,
+            autoBackup = prefs.getBoolean(KEY_AUTO_BACKUP, d.autoBackup),
+            backupFrequency = enumOrNull<BackupFrequency>(prefs.getString(KEY_BACKUP_FREQUENCY, null)) ?: d.backupFrequency,
+            backupKeep = AppSettings.validKeep(prefs.getInt(KEY_BACKUP_KEEP, d.backupKeep).toLong()) ?: d.backupKeep,
+        )
+    }
+
+    /** Automatic backups: the folder and how the last ones went. */
+    private val _autoBackup = MutableStateFlow(readAutoBackup())
+    val autoBackup: StateFlow<AutoBackupState> = _autoBackup.asStateFlow()
+
+    /** Changes the automatic-backup state. Committed straight away, since the worker may be stopped at any time. */
+    @SuppressLint("ApplySharedPref")
+    fun updateAutoBackup(change: (AutoBackupState) -> AutoBackupState): AutoBackupState {
+        val s = _autoBackup.updateAndGet(change)
+        prefs.edit()
+            .putString(KEY_AB_FOLDER, s.folderUri)
+            .putString(KEY_AB_FOLDER_NAME, s.folderName)
+            .putLong(KEY_AB_LAST_AT, s.lastBackupAt)
+            .putString(KEY_AB_FINGERPRINT, s.lastFingerprint)
+            .putLong(KEY_AB_CHECKED_AT, s.lastCheckedAt)
+            .putLong(KEY_AB_FAILURE_AT, s.lastFailureAt)
+            .putString(KEY_AB_FAILURE, s.lastFailure)
+            .putInt(KEY_AB_FAILURES, s.failures)
+            .putBoolean(KEY_AB_NOTIFIED, s.failureNotified)
+            .commit()
+        return s
+    }
+
+    private fun readAutoBackup() = AutoBackupState(
+        folderUri = prefs.getString(KEY_AB_FOLDER, null),
+        folderName = prefs.getString(KEY_AB_FOLDER_NAME, null),
+        lastBackupAt = prefs.getLong(KEY_AB_LAST_AT, 0),
+        lastFingerprint = prefs.getString(KEY_AB_FINGERPRINT, null),
+        lastCheckedAt = prefs.getLong(KEY_AB_CHECKED_AT, 0),
+        lastFailureAt = prefs.getLong(KEY_AB_FAILURE_AT, 0),
+        lastFailure = prefs.getString(KEY_AB_FAILURE, null),
+        failures = prefs.getInt(KEY_AB_FAILURES, 0),
+        failureNotified = prefs.getBoolean(KEY_AB_NOTIFIED, false),
+    )
+
     /** True once the per-comic data stored here before Room has been moved into Room. */
     var importedToRoom: Boolean
         get() = prefs.getBoolean(KEY_IMPORTED_TO_ROOM, false)
@@ -86,5 +173,24 @@ class ReadingStore(context: Context) {
         const val KEY_LAST_RTL = "last_rtl"
         const val KEY_IMPORTED_TO_ROOM = "imported_to_room"
         const val KEY_RELINK = "folders_to_relink"
+        const val KEY_THEME = "theme"
+        const val KEY_COLOURS = "colours"
+        const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
+        const val KEY_VOLUME_KEYS = "volume_keys"
+        const val KEY_ANIMATION_SPEED = "animation_speed"
+        const val KEY_TAP_ZONES = "tap_zones"
+        const val KEY_NEW_DIRECTION = "new_comic_direction"
+        const val KEY_AUTO_BACKUP = "auto_backup"
+        const val KEY_BACKUP_FREQUENCY = "backup_frequency"
+        const val KEY_BACKUP_KEEP = "backup_keep"
+        const val KEY_AB_FOLDER = "auto_backup_folder"
+        const val KEY_AB_FOLDER_NAME = "auto_backup_folder_name"
+        const val KEY_AB_LAST_AT = "auto_backup_last_at"
+        const val KEY_AB_FINGERPRINT = "auto_backup_fingerprint"
+        const val KEY_AB_CHECKED_AT = "auto_backup_checked_at"
+        const val KEY_AB_FAILURE_AT = "auto_backup_failure_at"
+        const val KEY_AB_FAILURE = "auto_backup_failure"
+        const val KEY_AB_FAILURES = "auto_backup_failures"
+        const val KEY_AB_NOTIFIED = "auto_backup_notified"
     }
 }

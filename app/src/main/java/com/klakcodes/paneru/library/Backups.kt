@@ -56,14 +56,19 @@ class Backups(
 
     /** Writes a backup to [uri] (from the system's "create document" picker). */
     fun backUp(uri: Uri) = perform("Couldn't make the backup") {
-        val settings = Backup.Settings(store.wholePages, store.showOutlines, store.lastDirection)
-        val backup = books.withLock { it.backupRows(System.currentTimeMillis(), settings) }
+        val backup = snapshot()
         val out = resolver.openOutputStream(uri, "wt") ?: throw FileNotFoundException(uri.toString())
         out.use { it.write(BackupFormat.write(backup).toByteArray(Charsets.UTF_8)) }
         val pages = backup.books.sumOf { it.layouts.size }
         val comics = if (backup.books.size == 1) "1 comic" else "${backup.books.size} comics"
         val edited = if (pages == 1) "1 edited page" else "$pages edited pages"
         "Backed up $comics and $edited. Keep the file somewhere other than this phone, such as a cloud drive or a computer."
+    }
+
+    /** Everything a backup holds, as it is now: the reading data and every setting. */
+    internal suspend fun snapshot(now: Long = System.currentTimeMillis()): Backup {
+        val settings = Backup.Settings(store.wholePages, store.showOutlines, store.lastDirection, Backup.Preferences.of(store.settings.value))
+        return books.withLock { it.backupRows(now, settings) }
     }
 
     /** Restores the backup at [uri] (from the system's "open document" picker), merging it into what's here. */
@@ -77,6 +82,8 @@ class Backups(
         store.wholePages = backup.settings.wholePages
         store.showOutlines = backup.settings.showOutlines
         store.lastDirection = backup.settings.lastDirection
+        // Settings the backup has (none before 0.4.0) replace the phone's. Automatic backups stay as they are here.
+        store.updateSettings { backup.settings.preferences.applyTo(it) }
 
         val linked = dao.folderList()
         val missing = (_foldersToRelink.value + backup.folders).distinctBy { it.uri }.filter { !it.isLinked(linked) }

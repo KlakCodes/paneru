@@ -1,0 +1,7 @@
+<resources>
+    <!-- Android 12+ splash screen: the icon on cream paper, in light and dark mode alike. -->
+    <style name="Theme.Paneru" parent="Theme.Paneru.Base">
+        <item name="android:windowSplashScreenBackground">@color/paneru_cream</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+    </style>
+</resources>

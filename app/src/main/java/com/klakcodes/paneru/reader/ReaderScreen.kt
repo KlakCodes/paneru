@@ -1,6 +1,14 @@
 package com.klakcodes.paneru.reader
 
+import android.animation.ValueAnimator
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
+import androidx.compose.runtime.DisposableEffect
+import com.klakcodes.paneru.settings.AppSettings
+import com.klakcodes.paneru.settings.scaledMillis
+import com.klakcodes.paneru.ui.theme.PaneruColours
+import com.klakcodes.paneru.ui.theme.ReaderTheme
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -80,7 +88,7 @@ import com.klakcodes.paneru.panels.ReadingDirection
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
-private val BarColour = Color(0xE6141218)
+private val BarColour = PaneruColours.ReaderBar
 
 /** How long the zoom must rest before a sharper copy of the screen is drawn. */
 private const val SHARPEN_DELAY_MILLIS = 150L
@@ -97,11 +105,30 @@ private data class PageFrame(
 )
 
 /**
- * The reader. [onBackToLibrary] closes the comic and shows the library folder it's in (from the
- * end-of-comic panel).
+ * The reader, always in Paneru's dark palette ([ReaderTheme]). [onBackToLibrary] closes the comic and shows
+ * the library folder it's in (from the end-of-comic panel). [settings] are the Settings screen's.
  */
 @Composable
-fun ReaderScreen(state: ReaderState, viewModel: ReaderViewModel, onBackToLibrary: () -> Unit) {
+fun ReaderScreen(state: ReaderState, viewModel: ReaderViewModel, settings: AppSettings, onBackToLibrary: () -> Unit) {
+    ReaderTheme {
+        // While a comic is open (Edit panels too), and only then.
+        KeepScreenOn(settings.keepScreenOn)
+        Reader(state, viewModel, settings, onBackToLibrary)
+    }
+}
+
+/** Keeps the screen from going off, with the window flag, while this is shown and [enabled]. */
+@Composable
+private fun KeepScreenOn(enabled: Boolean) {
+    val window = LocalActivity.current?.window ?: return
+    DisposableEffect(window, enabled) {
+        if (enabled) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
+}
+
+@Composable
+private fun Reader(state: ReaderState, viewModel: ReaderViewModel, settings: AppSettings, onBackToLibrary: () -> Unit) {
     var showControls by remember { mutableStateOf(false) }
 
     // Full screen while a comic is open, also in Edit panels. The system bars come and go with the controls.
@@ -119,7 +146,13 @@ fun ReaderScreen(state: ReaderState, viewModel: ReaderViewModel, onBackToLibrary
     val scope = rememberCoroutineScope()
     val zoom = remember { ReaderZoom(scope) }
     val pageKey: Any = state.title to state.pageIndex
-    SideEffect { zoom.currentKey = pageKey }
+    // How long the camera glide, page slide and zoom glides take: the chosen speed, or none at all when the
+    // system's "remove animations" is on.
+    val motion = settings.animationSpeed.durationScale(systemAnimationsOff = !ValueAnimator.areAnimatorsEnabled())
+    SideEffect {
+        zoom.currentKey = pageKey
+        zoom.motionScale = motion
+    }
 
     BackHandler { viewModel.close() }
     // Registered later, so it goes first: Back while zoomed goes back to the normal view.
@@ -130,6 +163,7 @@ fun ReaderScreen(state: ReaderState, viewModel: ReaderViewModel, onBackToLibrary
 
     // Gesture handlers outlive recompositions, so they read the latest direction through this.
     val rtl by rememberUpdatedState(state.direction == ReadingDirection.RightToLeft)
+    val tapZones by rememberUpdatedState(settings.tapZones)
     val swipeThreshold = with(LocalDensity.current) { 64.dp.toPx() }
     // Where a drag belongs to the system: the Back gesture zones down the sides with gesture navigation,
     // and the edges a swipe brings the hidden system bars in from. Drags starting there don't turn the
@@ -169,7 +203,7 @@ fun ReaderScreen(state: ReaderState, viewModel: ReaderViewModel, onBackToLibrary
                     actions = ReaderGestureActions(
                         onEdgeTap = { right ->
                             zoom.reset() // also when there's nowhere left to go
-                            if (right != rtl) viewModel.next() else viewModel.previous()
+                            if (tapZones.isForward(right, rtl)) viewModel.next() else viewModel.previous()
                         },
                         onSwipe = { left -> if (left != rtl) viewModel.next() else viewModel.previous() },
                         onMiddleTap = { showControls = !showControls },
@@ -205,7 +239,7 @@ fun ReaderScreen(state: ReaderState, viewModel: ReaderViewModel, onBackToLibrary
                     // The new page comes from the side the reader is heading towards:
                     // the right in Western comics, the left in manga.
                     val fromRight = forward != rtl
-                    val spec = tween<IntOffset>(durationMillis = 300, easing = FastOutSlowInEasing)
+                    val spec = tween<IntOffset>(durationMillis = scaledMillis(300, motion), easing = FastOutSlowInEasing)
                     slideInHorizontally(spec) { width -> if (fromRight) width else -width } togetherWith
                         slideOutHorizontally(spec) { width -> if (fromRight) -width else width }
                 },
@@ -224,6 +258,7 @@ fun ReaderScreen(state: ReaderState, viewModel: ReaderViewModel, onBackToLibrary
                     zoom = zoom.zoomFor(key),
                     maxScale = Zoom.MAX_SOURCE_MAGNIFICATION * f.pageDetail,
                     sharper = zoom.sharper?.takeIf { it.pageKey == key },
+                    motionScale = motion,
                     onGeometry = { zoom.reportGeometry(key, it) },
                 )
             }
@@ -243,7 +278,7 @@ fun ReaderScreen(state: ReaderState, viewModel: ReaderViewModel, onBackToLibrary
         state.error?.let {
             Text(
                 it,
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
                     .align(Alignment.Center)
                     .background(BarColour, MaterialTheme.shapes.medium)
@@ -281,9 +316,9 @@ private fun TopBar(title: String, onBack: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onBack) {
-            Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Close comic", tint = Color.White)
+            Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Close comic", tint = MaterialTheme.colorScheme.onSurface)
         }
-        Text(title, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -306,7 +341,7 @@ private fun BottomBar(state: ReaderState, viewModel: ReaderViewModel) {
             else -> " · ${state.panelCount} panels found"
         }
         val editedText = if (edited) " · edited" else ""
-        Text("Page ${state.pageIndex + 1} of ${state.pageCount}$panelText$editedText", color = Color.White)
+        Text("Page ${state.pageIndex + 1} of ${state.pageCount}$panelText$editedText", color = MaterialTheme.colorScheme.onSurface)
 
         if (state.pageCount > 1) {
             // Track the thumb while dragging and only load the page when the finger lifts.
@@ -415,10 +450,10 @@ private fun EndPanel(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Column {
-                Text("Finished", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelLarge)
+                Text("Finished", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
                 Text(
                     title,
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.titleLarge,
                     fontStyle = FontStyle.Italic,
                     maxLines = 3,
@@ -431,7 +466,7 @@ private fun EndPanel(
                     Modifier
                         .fillMaxWidth()
                         .clip(MaterialTheme.shapes.medium)
-                        .background(Color.White.copy(alpha = 0.08f))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                         .clickable(onClickLabel = "Read next", onClick = onReadNext)
                         .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -441,15 +476,15 @@ private fun EndPanel(
                             .width(56.dp)
                             .aspectRatio(2f / 3f)
                             .clip(MaterialTheme.shapes.extraSmall)
-                            .background(Color.White.copy(alpha = 0.12f)),
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                     ) {
                         cover?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
                     }
                     Column(Modifier.weight(1f).padding(start = 16.dp)) {
-                        Text("Read next", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelLarge)
+                        Text("Read next", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
                         Text(
                             next.title,
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onSurface,
                             style = MaterialTheme.typography.titleMedium,
                             fontStyle = FontStyle.Italic,
                             maxLines = 3,
@@ -459,7 +494,7 @@ private fun EndPanel(
                 }
             }
             OutlinedButton(onClick = onBackToLibrary, modifier = Modifier.fillMaxWidth()) {
-                Text("Back to library", color = Color.White)
+                Text("Back to library")
             }
         }
     }

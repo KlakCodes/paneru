@@ -1,6 +1,7 @@
 package com.klakcodes.paneru
 
 import android.app.Application
+import com.klakcodes.paneru.library.AutoBackups
 import com.klakcodes.paneru.library.Backups
 import com.klakcodes.paneru.library.BookStore
 import com.klakcodes.paneru.library.ComicOpener
@@ -22,6 +23,7 @@ class AppContainer(app: Application) {
     val library = Library(app, database.libraryDao(), books)
     val opener = ComicOpener(app, database.libraryDao())
     val backups = Backups(app, database.libraryDao(), books, readingStore)
+    val autoBackups = AutoBackups(app, backups, readingStore, database.libraryDao())
 }
 
 val Application.container: AppContainer get() = (this as PaneruApp).container

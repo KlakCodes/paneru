@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import com.klakcodes.paneru.panels.PanelRect
+import com.klakcodes.paneru.settings.scaledMillis
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -59,6 +60,9 @@ class ReaderZoom(private val scope: CoroutineScope) {
         private set
 
     private var job: Job? = null
+
+    /** Animation speed (see AnimationSpeed): glides take this multiple of their normal time. Set by the reader. */
+    var motionScale = 1f
 
     fun zoomFor(pageKey: Any): Zoom = if (owner == pageKey) zoom else Zoom.None
 
@@ -129,7 +133,7 @@ class ReaderZoom(private val scope: CoroutineScope) {
         if (to.isNone) sharper = null
         val from = zoom
         job = scope.launch {
-            animate(0f, 1f, animationSpec = tween(millis, easing = FastOutSlowInEasing)) { t, _ -> zoom = from.lerp(to, t) }
+            animate(0f, 1f, animationSpec = tween(scaledMillis(millis, motionScale), easing = FastOutSlowInEasing)) { t, _ -> zoom = from.lerp(to, t) }
             zoom = to
             if (!to.isNone) restCount++
         }
@@ -137,7 +141,7 @@ class ReaderZoom(private val scope: CoroutineScope) {
 
     private companion object {
         /** The same as the camera's glide between panels, so both move together. */
-        const val RESET_MILLIS = 380
+        const val RESET_MILLIS = CAMERA_MILLIS
         const val DOUBLE_TAP_MILLIS = 300
         const val SETTLE_MILLIS = 200
     }
