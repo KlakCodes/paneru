@@ -14,8 +14,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         LayoutPanelEntity::class,
         FolderEntity::class,
         LibraryFileEntity::class,
+        FolderSortEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class PaneruDatabase : RoomDatabase() {
@@ -49,7 +50,32 @@ abstract class PaneruDatabase : RoomDatabase() {
             }
         }
 
-        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
+        /**
+         * Folders in the library: each file's folder path (filled in by the next scan, without reading the
+         * comics again) and when it was found; finished comics; and each folder's sort order.
+         *
+         * Files already known count as found when their folder was linked (comics added on their own: now).
+         * A comic left on its last page counts as finished, as the library already showed it.
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `books` ADD COLUMN `finished` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE `books` SET `finished` = 1 WHERE `lastOpenedAt` > 0 AND `pageCount` > 0 AND `page` >= `pageCount` - 1")
+                db.execSQL("ALTER TABLE `library_files` ADD COLUMN `path` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `library_files` ADD COLUMN `addedAt` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "UPDATE `library_files` SET `addedAt` = " +
+                        "COALESCE((SELECT `addedAt` FROM `folders` WHERE `folders`.`uri` = `library_files`.`folderUri`), ?)",
+                    arrayOf<Any>(System.currentTimeMillis()),
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `folder_sorts` (`folderUri` TEXT NOT NULL, `path` TEXT NOT NULL, " +
+                        "`mode` TEXT NOT NULL, `descending` INTEGER NOT NULL, PRIMARY KEY(`folderUri`, `path`))",
+                )
+            }
+        }
+
+        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
 
         @Volatile private var instance: PaneruDatabase? = null
 

@@ -13,7 +13,9 @@ import com.klakcodes.paneru.panels.PanelRect
 import com.klakcodes.paneru.panels.ReadingDirection
 import com.klakcodes.paneru.library.db.LibraryDao
 import com.klakcodes.paneru.library.db.LibraryFileEntity
-import com.klakcodes.paneru.library.db.LibraryItem
+import com.klakcodes.paneru.library.db.LibraryEntry
+import com.klakcodes.paneru.library.db.FolderSortEntity
+import com.klakcodes.paneru.library.SortMode
 import com.klakcodes.paneru.library.db.PaneruDatabase
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -42,28 +44,51 @@ class LibraryDaoTest {
     @After
     fun closeDb() = db.close()
 
-    private fun file(uri: String, bookId: String?, folderUri: String? = folder.uri, hidden: Boolean = false) =
-        LibraryFileEntity(uri, folderUri, "$uri.cbz", size = 100, lastModified = 1, bookId = bookId, hidden = hidden)
+    private fun file(uri: String, bookId: String?, folderUri: String? = folder.uri, hidden: Boolean = false, path: String = "") =
+        LibraryFileEntity(uri, folderUri, "$uri.cbz", size = 100, lastModified = 1, bookId = bookId, hidden = hidden, path = path, addedAt = 3)
 
     @Test
-    fun recentlyReadFirstThenNewOnesByTitle() = runBlocking {
+    fun entriesCarryTheFolderPathAndReadingData() = runBlocking {
         dao.insertFolder(folder)
-        dao.scanned("a", "zebra", 20)
-        dao.scanned("b", "Apple", 30)
-        dao.scanned("c", "middle", 40)
-        dao.opened("c", "middle", openedAt = 500, pageCount = 40)
-        for (id in listOf("a", "b", "c")) dao.upsertFile(file("doc/$id", id))
-
-        assertEquals(listOf("middle", "Apple", "zebra"), dao.libraryItems().first().map { it.title })
+        dao.scanned("a", "Vol 1", 20)
+        dao.opened("a", "Vol 1", openedAt = 500, pageCount = 20)
+        dao.setFinished("a")
+        dao.upsertFile(file("doc/a", "a", path = "Series/Arc"))
+        assertEquals(
+            LibraryEntry("doc/a", folder.uri, "Series/Arc", 3, "a", "Vol 1", 0, 20, 500, finished = true),
+            dao.libraryEntries().first().single(),
+        )
     }
 
     @Test
-    fun sameComicInTwoPlacesIsOneTile() = runBlocking {
+    fun sameComicInTwoPlacesIsTwoEntries() = runBlocking {
         dao.insertFolder(folder)
         dao.scanned("a", "Comic", 20)
         dao.upsertFile(file("doc/1", "a"))
         dao.upsertFile(file("doc/2", "a", folderUri = null))
-        assertEquals(1, dao.libraryItems().first().size)
+        assertEquals(setOf(folder.uri, null), dao.libraryEntries().first().map { it.folderUri }.toSet())
+    }
+
+    @Test
+    fun entriesInOneFolderLeaveOutSubfoldersAndRemovedComics() = runBlocking {
+        dao.insertFolder(folder)
+        for (id in listOf("a", "b", "c", "d")) dao.scanned(id, id, 10)
+        dao.upsertFile(file("doc/a", "a", path = "S"))
+        dao.upsertFile(file("doc/b", "b", path = "S"))
+        dao.upsertFile(file("doc/c", "c", path = "S/Inner"))
+        dao.upsertFile(file("doc/d", "d", path = "S", hidden = true))
+        assertEquals(listOf("a", "b"), dao.entriesIn(folder.uri, "S").map { it.bookId }.sorted())
+    }
+
+    @Test
+    fun sortsAreKeptPerFolder() = runBlocking {
+        dao.upsertSort(FolderSortEntity("", "", SortMode.Name, true))
+        dao.upsertSort(FolderSortEntity(folder.uri, "S", SortMode.UnreadFirst, false))
+        dao.upsertSort(FolderSortEntity("", "", SortMode.DateAdded, false))
+        assertEquals(
+            setOf(FolderSortEntity("", "", SortMode.DateAdded, false), FolderSortEntity(folder.uri, "S", SortMode.UnreadFirst, false)),
+            dao.folderSorts().first().toSet(),
+        )
     }
 
     @Test
@@ -75,16 +100,15 @@ class LibraryDaoTest {
         dao.upsertFile(file("doc/2", "b"))
         dao.upsertFile(file("doc/3", null)) // not a comic
         dao.hideBook("b")
-        assertEquals(listOf("Shown"), dao.libraryItems().first().map { it.title })
+        assertEquals(listOf("Shown"), dao.libraryEntries().first().map { it.title })
     }
 
     @Test
-    fun itemsCarryProgress() = runBlocking {
-        dao.insertFolder(folder)
-        dao.scanned("a", "Comic", 24)
-        dao.setPosition("a", 11, 3)
-        dao.upsertFile(file("doc/1", "a"))
-        assertEquals(LibraryItem("a", "Comic", 11, 24, 0, "doc/1"), dao.libraryItems().first().single())
+    fun finishingStaysWhenGoingBack() = runBlocking {
+        dao.opened("a", "Comic", openedAt = 1, pageCount = 10)
+        dao.setFinished("a")
+        dao.setPosition("a", 2, 0)
+        assertEquals(true, dao.book("a")!!.finished)
     }
 
     @Test
@@ -155,5 +179,28 @@ class LibraryDaoTest {
         assertEquals(3, dao.book("a")!!.page)
         assertEquals(1, dao.pageLayouts("a").size) // the book row was updated, not replaced (which would cascade)
         assertEquals(2, dao.layoutPanels("a").size)
+    }
+
+    @Test
+    fun finishedComicsAndFolderSortsRoundTrip() = runBlocking {
+        dao.opened("done", "Done", openedAt = 100, pageCount = 10)
+        dao.setFinished("done")
+        dao.upsertSort(FolderSortEntity("", "", SortMode.UnreadFirst, false))
+        dao.upsertSort(FolderSortEntity(folder.uri, "Series", SortMode.Name, true))
+        val backup = BackupFormat.parse(BackupFormat.write(dao.backupRows(1_000, settings)))
+
+        val other = Room.inMemoryDatabaseBuilder(InstrumentationRegistry.getInstrumentation().targetContext, PaneruDatabase::class.java).build()
+        try {
+            other.libraryDao().upsertSort(FolderSortEntity("", "", SortMode.Name, false))
+            other.libraryDao().restore(backup)
+            assertEquals(true, other.libraryDao().book("done")!!.finished)
+            // The backup's sorts are restored, like the other settings.
+            assertEquals(
+                setOf(FolderSortEntity("", "", SortMode.UnreadFirst, false), FolderSortEntity(folder.uri, "Series", SortMode.Name, true)),
+                other.libraryDao().folderSorts().first().toSet(),
+            )
+        } finally {
+            other.close()
+        }
     }
 }

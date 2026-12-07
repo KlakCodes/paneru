@@ -17,7 +17,8 @@ import com.klakcodes.paneru.comic.PdfPageArchive
 import com.klakcodes.paneru.library.db.FolderEntity
 import com.klakcodes.paneru.library.db.LibraryDao
 import com.klakcodes.paneru.library.db.LibraryFileEntity
-import com.klakcodes.paneru.library.db.LibraryItem
+import com.klakcodes.paneru.library.db.FolderSortEntity
+import com.klakcodes.paneru.library.db.LibraryEntry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -66,7 +67,9 @@ class Library(
     private val _problem = MutableStateFlow<String?>(null)
     val problem: StateFlow<String?> = _problem.asStateFlow()
 
-    val items: Flow<List<LibraryItem>> = dao.libraryItems()
+    /** Every comic file shown in the library, with its reading data; [LibraryTree] makes folders of them. */
+    val entries: Flow<List<LibraryEntry>> = dao.libraryEntries()
+    val sorts: Flow<List<FolderSortEntity>> = dao.folderSorts()
     val folders: Flow<List<FolderEntity>> = dao.folders()
 
     fun clearProblem() = _problem.update { null }
@@ -98,23 +101,52 @@ class Library(
                 val bookId = readAndRecord(found)
                     ?: throw ComicFormatException("That file isn't a comic Paneru can read (CBZ, CBR, CB7, PDF or EPUB).")
                 // Adding a comic on purpose brings it back if it was removed before.
-                dao.upsertFile(LibraryScan.row(found, folderUri = null, bookId = bookId, previous = null))
+                val previous = dao.libraryFile(found.uri)?.copy(hidden = false)
+                dao.upsertFile(LibraryScan.row(found, folderUri = null, bookId = bookId, previous = previous, now = System.currentTimeMillis()))
                 dao.clearHideWhenFound(listOf(bookId))
             }
         }
     }
 
     /** Takes a comic out of the library. Comics added on their own are forgotten; ones in linked folders are hidden. */
-    fun remove(bookId: String) = scope.launch {
-        guarded("Couldn't remove that comic") {
-            for (file in dao.filesOf(bookId)) {
-                if (file.folderUri == null) {
-                    dao.deleteFiles(listOf(file.uri))
-                    releasePermission(Uri.parse(file.uri))
+    fun remove(bookId: String) = removeAll(listOf(bookId))
+
+    /** Takes several comics out of the library (e.g. everything in a folder), as [remove] does with one. */
+    fun removeAll(bookIds: List<String>) = scope.launch {
+        guarded(if (bookIds.size == 1) "Couldn't remove that comic" else "Couldn't remove those comics") {
+            for (bookId in bookIds) {
+                for (file in dao.filesOf(bookId)) {
+                    if (file.folderUri == null) {
+                        dao.deleteFiles(listOf(file.uri))
+                        releasePermission(Uri.parse(file.uri))
+                    }
                 }
+                dao.hideBook(bookId)
             }
-            dao.hideBook(bookId)
         }
+    }
+
+    /** Remembers how a folder is sorted. */
+    fun setSort(key: FolderKey, sort: FolderSort) = scope.launch {
+        guarded("Couldn't save that sort order") {
+            dao.upsertSort(FolderSortEntity(key.folderUri, key.path, sort.mode, sort.descending))
+        }
+    }
+
+    /** The library folder a comic file is in ([FolderKey.Top] for a comic added on its own), or null if it isn't in the library. */
+    suspend fun folderOf(uri: String): FolderKey? = withContext(Dispatchers.IO) {
+        val file = dao.libraryFile(uri) ?: return@withContext null
+        file.folderUri?.let { FolderKey(it, file.path) } ?: FolderKey.Top
+    }
+
+    /**
+     * The comic to read after [bookId] (opened from the library file [uri]): the next one in the same folder
+     * by name. Null on the last one, and for comics that aren't in a linked folder.
+     */
+    suspend fun nextInFolder(uri: String, bookId: String): LibraryEntry? = withContext(Dispatchers.IO) {
+        val file = dao.libraryFile(uri) ?: return@withContext null
+        val folderUri = file.folderUri ?: return@withContext null
+        LibraryTree.nextByName(dao.entriesIn(folderUri, file.path), bookId)
     }
 
     /** Scans every linked folder and added comic in the background. Does nothing if a scan is already running. */
@@ -141,6 +173,7 @@ class Library(
                 val plan = LibraryScan.plan(existing, found, hasCover = { coverFile(it).exists() })
                 if (plan.remove.isNotEmpty()) dao.deleteFiles(plan.remove)
                 val known = existing.associateBy { it.uri }
+                for (f in plan.moved) dao.upsertFile(LibraryScan.moved(f, known.getValue(f.uri)))
                 plan.inspect.forEach { work += Triple(it, folder.uri, known[it.uri]) }
             }
             for (file in dao.singleFiles()) {
@@ -169,7 +202,7 @@ class Library(
                     null
                 }
                 val hide = previous == null && bookId != null && bookId in toHide
-                dao.upsertFile(LibraryScan.row(found, folderUri, bookId, previous, hideIfNew = hide))
+                dao.upsertFile(LibraryScan.row(found, folderUri, bookId, previous, hideIfNew = hide, now = System.currentTimeMillis()))
                 if (hide) hidden += bookId!!
                 _scanning.value = ScanProgress(i + 1, work.size)
             }
@@ -246,17 +279,18 @@ class Library(
 
     // --- Storage Access Framework helpers ---
 
-    /** Every comic file (CBZ, CBR, CB7, PDF, EPUB) under a linked folder, including subfolders (but not hidden ones). */
+    /** Every comic file (CBZ, CBR, CB7, PDF, EPUB) under a linked folder, including subfolders (but not hidden ones), with its folder path. */
     private fun listComics(tree: Uri): List<LibraryScan.Found> {
         val found = mutableListOf<LibraryScan.Found>()
-        val pending = ArrayDeque<Pair<String, Int>>()
-        pending += DocumentsContract.getTreeDocumentId(tree) to 0
+        // Each folder to list: its document id, how deep it is, and its path from the linked folder.
+        val pending = ArrayDeque<Triple<String, Int, String>>()
+        pending += Triple(DocumentsContract.getTreeDocumentId(tree), 0, "")
         val columns = arrayOf(
             Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE,
             Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED,
         )
         while (pending.isNotEmpty()) {
-            val (parent, depth) = pending.removeLast()
+            val (parent, depth, path) = pending.removeLast()
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent)
             val cursor = resolver.query(children, columns, null, null, null)
                 ?: throw FileNotFoundException(children.toString())
@@ -266,13 +300,14 @@ class Library(
                     val name = c.getString(1) ?: continue
                     if (name.startsWith(".")) continue
                     if (c.getString(2) == Document.MIME_TYPE_DIR) {
-                        if (depth < MAX_DEPTH) pending += id to depth + 1
+                        if (depth < MAX_DEPTH) pending += Triple(id, depth + 1, if (path.isEmpty()) name else "$path/$name")
                     } else if (ComicPages.isComicFile(name)) {
                         found += LibraryScan.Found(
                             uri = DocumentsContract.buildDocumentUriUsingTree(tree, id).toString(),
                             name = name,
                             size = if (c.isNull(3)) -1 else c.getLong(3),
                             lastModified = if (c.isNull(4)) 0 else c.getLong(4),
+                            path = path,
                         )
                     }
                 }

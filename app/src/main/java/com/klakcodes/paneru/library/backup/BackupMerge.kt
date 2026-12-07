@@ -2,6 +2,7 @@ package com.klakcodes.paneru.library.backup
 
 import com.klakcodes.paneru.library.SavedLayout
 import com.klakcodes.paneru.library.db.BookEntity
+import com.klakcodes.paneru.library.db.FolderSortEntity
 import com.klakcodes.paneru.library.db.LayoutPanelEntity
 import com.klakcodes.paneru.library.db.LayoutRows
 import com.klakcodes.paneru.library.db.PageLayoutEntity
@@ -13,8 +14,10 @@ import com.klakcodes.paneru.library.db.PageLayoutEntity
  * - Positions: the more recently read side wins (page, panel, and its direction if it chose one).
  * - Directions: a comic with none chosen here takes the backup's.
  * - Edited pages: added; where both sides edited a page, the later edit wins (a tie keeps the phone's).
+ * - Finished: a comic finished on either side is finished.
  * - Removed comics: stay out of the library when they turn up, unless already back in it here.
  * - Comics not in the library yet keep their data, which applies when they turn up.
+ * - Folder sorts: the backup's, like the other settings.
  */
 object BackupMerge {
 
@@ -31,6 +34,7 @@ object BackupMerge {
         val layouts: List<Pair<PageLayoutEntity, List<LayoutPanelEntity>>>,
         val restoredComics: Int,
         val restoredPages: Int,
+        val sorts: List<FolderSortEntity> = emptyList(),
     )
 
     fun plan(backup: Backup, current: Current): Plan {
@@ -42,7 +46,7 @@ object BackupMerge {
             val here = current.books[b.id]
             val hide = b.removed && b.id !in current.inLibrary
             val merged = if (here == null) {
-                BookEntity(b.id, b.title, b.direction, b.page, b.panel, b.lastOpenedAt, b.pageCount, hideWhenFound = hide)
+                BookEntity(b.id, b.title, b.direction, b.page, b.panel, b.lastOpenedAt, b.pageCount, hideWhenFound = hide, finished = b.finished)
             } else {
                 var r = here
                 if (b.lastOpenedAt > here.lastOpenedAt) {
@@ -53,6 +57,7 @@ object BackupMerge {
                 if (here.title.isBlank() && b.title.isNotBlank()) r = r.copy(title = b.title)
                 if (here.pageCount == 0 && b.pageCount > 0) r = r.copy(pageCount = b.pageCount)
                 if (hide) r = r.copy(hideWhenFound = true)
+                if (b.finished) r = r.copy(finished = true)
                 r
             }
             val bookChanged = merged != here
@@ -68,7 +73,8 @@ object BackupMerge {
             }
             if (bookChanged || pagesAdded > 0) comics++
         }
-        return Plan(books, layouts, comics, layouts.size)
+        val sorts = backup.sorts.map { FolderSortEntity(it.folderUri, it.path, it.mode, it.descending) }
+        return Plan(books, layouts, comics, layouts.size, sorts)
     }
 
     /** The summary shown after restoring, e.g. "Restored 34 comics and 12 edited pages." */

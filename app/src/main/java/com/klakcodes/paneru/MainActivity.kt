@@ -61,11 +61,15 @@ class MainActivity : ComponentActivity() {
                     val actions = remember {
                         HomeActions(
                             onOpen = { reader.openFromLibrary(Uri.parse(it.uri)) },
+                            onOpenFolder = library::openFolder,
+                            onUp = library::goUp,
+                            onSort = library::setSort,
                             onContinue = reader::resumeLast,
                             onLinkFolder = { folderPicker.launch(null) },
                             onAddFile = { filePicker.launch(arrayOf("*/*")) },
                             onUnlinkFolder = { library.removeFolder(it.uri) },
-                            onRemove = { library.remove(it.bookId) },
+                            onRemove = library::remove,
+                            onRemoveFolder = { library.removeAll(it.bookIds) },
                             onRescan = library::rescan,
                             onDismissProblem = library::clearProblem,
                             onDismissError = reader::clearError,
@@ -74,6 +78,8 @@ class MainActivity : ComponentActivity() {
                             onRelink = { folderPicker.launch(Backups.startAt(it.uri)) },
                             onDismissRelink = library::dismissRelink,
                             onDismissBackupNotice = library::clearBackupNotice,
+                            savedScroll = library::savedScroll,
+                            saveScroll = library::saveScroll,
                         )
                     }
                     val lastId = reader.lastBookId()
@@ -82,7 +88,7 @@ class MainActivity : ComponentActivity() {
                         opening = state.loading,
                         error = state.error,
                         // Offered on its own only for a comic that isn't in the library.
-                        continueTitle = state.continueTitle?.takeIf { libraryState.items.none { item -> item.bookId == lastId } },
+                        continueTitle = state.continueTitle?.takeIf { lastId !in libraryState.bookIds },
                         loadCover = library::cover,
                         actions = actions,
                     )

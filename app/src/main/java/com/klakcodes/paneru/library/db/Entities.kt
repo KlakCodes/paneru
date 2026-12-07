@@ -5,6 +5,7 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.klakcodes.paneru.library.SortMode
 import com.klakcodes.paneru.panels.ReadingDirection
 
 /**
@@ -28,6 +29,11 @@ data class BookEntity(
      * in a scan, it's hidden. Added in version 3.
      */
     @ColumnInfo(defaultValue = "0") val hideWhenFound: Boolean = false,
+    /**
+     * True once the reader has reached the last page (its last panel, panel by panel). It stays set when
+     * they go back. Added in version 4.
+     */
+    @ColumnInfo(defaultValue = "0") val finished: Boolean = false,
 )
 
 /** A folder the reader linked. Paneru holds a persistent read permission for [uri] (a document tree Uri). */
@@ -60,17 +66,41 @@ data class LibraryFileEntity(
     val bookId: String?,
     /** True when the reader removed it from the library. The file itself is never touched. */
     val hidden: Boolean = false,
+    /**
+     * The folder the file is in, relative to its linked folder: "" for the top of it, else folder names
+     * joined by "/" (e.g. "Series/Arc"). Always "" for a comic added on its own. Added in version 4.
+     */
+    @ColumnInfo(defaultValue = "''") val path: String = "",
+    /** When a scan first found the file, in milliseconds since 1970. Added in version 4. */
+    @ColumnInfo(defaultValue = "0") val addedAt: Long = 0,
 )
 
-/** One tile in the library grid. */
-data class LibraryItem(
+/** One comic file shown in the library (readable and not removed), with its comic's reading data. */
+data class LibraryEntry(
+    val uri: String,
+    /** The linked folder it's in, or null for a comic added on its own. */
+    val folderUri: String?,
+    /** Its folder within [folderUri] (see [LibraryFileEntity.path]). */
+    val path: String,
+    val addedAt: Long,
     val bookId: String,
     val title: String,
     val page: Int,
     val pageCount: Int,
     val lastOpenedAt: Long,
-    /** A file to open it from. If the same comic is in several places, any one of them. */
-    val uri: String,
+    val finished: Boolean,
+)
+
+/**
+ * How one library folder is sorted: a linked folder's Uri and a [path] within it, or ("", "") for the
+ * top level of the library. Kept when a folder is unlinked, so linking it again finds its sort.
+ */
+@Entity(tableName = "folder_sorts", primaryKeys = ["folderUri", "path"])
+data class FolderSortEntity(
+    val folderUri: String,
+    val path: String,
+    val mode: SortMode,
+    val descending: Boolean,
 )
 
 /** A page whose panels were fixed by hand. Its panels are in [LayoutPanelEntity]; none means the page is shown whole. */

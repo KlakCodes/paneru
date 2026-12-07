@@ -64,4 +64,24 @@ class LibraryScanTest {
         assertNull(r.bookId)
         assertEquals(false, r.hidden)
     }
+
+    @Test
+    fun `a known file whose folder path is new is updated without reading it again`() {
+        // Files known before 0.3.0 have no path until the first scan finds it.
+        val plan = LibraryScan.plan(listOf(row("a"), row("b")), listOf(found("a").copy(path = "Series/Vol"), found("b")))
+        assertTrue(plan.inspect.isEmpty())
+        assertEquals(listOf(found("a").copy(path = "Series/Vol")), plan.moved)
+        val moved = LibraryScan.moved(plan.moved[0], row("a", hidden = true).copy(addedAt = 7))
+        assertEquals("Series/Vol", moved.path)
+        assertEquals(listOf(true, 7L, "id-a"), listOf(moved.hidden, moved.addedAt, moved.bookId))
+    }
+
+    @Test
+    fun `a new file is dated when it was found, a known one keeps its date`() {
+        val new = LibraryScan.row(found("n").copy(path = "S"), "tree", "id", previous = null, now = 500)
+        assertEquals(500L, new.addedAt)
+        assertEquals("S", new.path)
+        val changed = LibraryScan.row(found("a", size = 9), "tree", "id", previous = row("a").copy(addedAt = 20), now = 500)
+        assertEquals(20L, changed.addedAt)
+    }
 }

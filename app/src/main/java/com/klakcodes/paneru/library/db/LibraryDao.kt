@@ -47,16 +47,31 @@ abstract class LibraryDao {
 
     // --- The library: linked folders and the comic files in them ---
 
+    /** Every comic file shown in the library (readable and not removed), with its comic's reading data. */
     @Query(
         """
-        SELECT b.id AS bookId, b.title, b.page, b.pageCount, b.lastOpenedAt, f.uri
-        FROM books b JOIN library_files f ON f.bookId = b.id
+        SELECT f.uri, f.folderUri, f.path, f.addedAt, b.id AS bookId, b.title, b.page, b.pageCount, b.lastOpenedAt, b.finished
+        FROM library_files f JOIN books b ON f.bookId = b.id
         WHERE f.hidden = 0
-        GROUP BY b.id
-        ORDER BY b.lastOpenedAt DESC, b.title COLLATE NOCASE
         """,
     )
-    abstract fun libraryItems(): Flow<List<LibraryItem>>
+    abstract fun libraryEntries(): Flow<List<LibraryEntry>>
+
+    /** The comics shown in one folder of a linked folder (not its subfolders). */
+    @Query(
+        """
+        SELECT f.uri, f.folderUri, f.path, f.addedAt, b.id AS bookId, b.title, b.page, b.pageCount, b.lastOpenedAt, b.finished
+        FROM library_files f JOIN books b ON f.bookId = b.id
+        WHERE f.hidden = 0 AND f.folderUri = :folderUri AND f.path = :path
+        """,
+    )
+    abstract suspend fun entriesIn(folderUri: String, path: String): List<LibraryEntry>
+
+    @Query("SELECT * FROM folder_sorts")
+    abstract fun folderSorts(): Flow<List<FolderSortEntity>>
+
+    @Upsert
+    abstract suspend fun upsertSort(sort: FolderSortEntity)
 
     @Query("SELECT * FROM folders ORDER BY name COLLATE NOCASE")
     abstract fun folders(): Flow<List<FolderEntity>>
@@ -97,6 +112,10 @@ abstract class LibraryDao {
 
     @Query("UPDATE books SET direction = :direction WHERE id = :id")
     abstract suspend fun setDirection(id: String, direction: ReadingDirection)
+
+    /** Marks a comic as read to the end. It stays finished when the reader goes back. */
+    @Query("UPDATE books SET finished = 1 WHERE id = :id")
+    abstract suspend fun setFinished(id: String)
 
     @Query("SELECT * FROM page_layouts WHERE bookId = :bookId")
     abstract suspend fun pageLayouts(bookId: String): List<PageLayoutEntity>
@@ -145,10 +164,13 @@ abstract class LibraryDao {
     @Query("SELECT * FROM library_files")
     protected abstract suspend fun allFiles(): List<LibraryFileEntity>
 
+    @Query("SELECT * FROM folder_sorts")
+    protected abstract suspend fun allSorts(): List<FolderSortEntity>
+
     /** Everything a backup is made from, read in one transaction so it's consistent. */
     @Transaction
     open suspend fun backupRows(createdAt: Long, settings: Backup.Settings): Backup =
-        BackupFormat.fromRows(createdAt, settings, folderList(), allBooks(), allPageLayouts(), allLayoutPanels(), allFiles())
+        BackupFormat.fromRows(createdAt, settings, folderList(), allBooks(), allPageLayouts(), allLayoutPanels(), allFiles(), allSorts())
 
     /** Merges [backup] into the database (see [BackupMerge]) in one transaction: all of it, or none. */
     @Transaction
@@ -161,6 +183,7 @@ abstract class LibraryDao {
         val plan = BackupMerge.plan(backup, current)
         for (book in plan.books) upsertBook(book) // an update, never a delete, so a comic's layouts stay
         for ((page, panels) in plan.layouts) replacePageLayout(page, panels)
+        for (sort in plan.sorts) upsertSort(sort)
         return plan
     }
 

@@ -10,7 +10,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * Everything kept per comic, in Room: title, reading direction, page and panel, when it was last opened,
- * and hand-edited panel layouts. App-wide settings stay in [ReadingStore].
+ * whether it was read to the end, and hand-edited panel layouts. App-wide settings stay in [ReadingStore].
  *
  * Writes go through one lock, in the order they were asked for, so a slow write can never land after a
  * newer one. The first call imports data from before Room, if [legacy] has any.
@@ -26,6 +26,8 @@ class BookStore(
         val page: Int,
         val panel: Int,
         val layouts: Map<Int, SavedLayout>,
+        /** Read to the end before. */
+        val finished: Boolean = false,
     )
 
     private val lock = Mutex()
@@ -36,7 +38,7 @@ class BookStore(
     /** Records that a comic was opened (adding it if new) and returns where it was left. */
     suspend fun open(id: String, title: String, pageCount: Int): OpenedBook = locked {
         val row = dao.opened(id, title, clock(), pageCount)
-        OpenedBook(row.direction, row.page, row.panel, LayoutRows.fromRows(dao.pageLayouts(id), dao.layoutPanels(id)))
+        OpenedBook(row.direction, row.page, row.panel, LayoutRows.fromRows(dao.pageLayouts(id), dao.layoutPanels(id)), row.finished)
     }
 
     /** Lets the library add scanned comics through the same lock, after the one-time import. */
@@ -45,6 +47,9 @@ class BookStore(
     suspend fun setPosition(id: String, page: Int, panel: Int) = locked { dao.setPosition(id, page, panel) }
 
     suspend fun setDirection(id: String, direction: ReadingDirection) = locked { dao.setDirection(id, direction) }
+
+    /** Records that a comic was read to the end. */
+    suspend fun setFinished(id: String) = locked { dao.setFinished(id) }
 
     /** Saves a page's hand-edited layout, or with null, goes back to detecting it. */
     suspend fun saveLayout(id: String, pageIndex: Int, layout: SavedLayout?) = locked {

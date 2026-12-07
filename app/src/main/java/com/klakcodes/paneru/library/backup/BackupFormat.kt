@@ -1,7 +1,9 @@
 package com.klakcodes.paneru.library.backup
 
+import com.klakcodes.paneru.library.SortMode
 import com.klakcodes.paneru.library.db.BookEntity
 import com.klakcodes.paneru.library.db.FolderEntity
+import com.klakcodes.paneru.library.db.FolderSortEntity
 import com.klakcodes.paneru.library.db.LayoutPanelEntity
 import com.klakcodes.paneru.library.db.LibraryFileEntity
 import com.klakcodes.paneru.library.db.PageLayoutEntity
@@ -18,6 +20,8 @@ data class Backup(
     /** Linked folders, to ask for again after restoring: folder permissions don't survive a reinstall. */
     val folders: List<Folder>,
     val books: List<Book>,
+    /** How each library folder is sorted. [Sort.folderUri] and [Sort.path] are "" for the top level. Added in 0.3.0. */
+    val sorts: List<Sort> = emptyList(),
 ) {
     data class Settings(val wholePages: Boolean, val showOutlines: Boolean, val lastDirection: ReadingDirection)
 
@@ -35,10 +39,14 @@ data class Backup(
         /** Taken out of the library: it stays out when it turns up again. */
         val removed: Boolean,
         val layouts: List<Layout>,
+        /** Read to the end. Added in 0.3.0; for older backups, a comic left on its last page. */
+        val finished: Boolean = false,
     )
 
     /** A hand-edited page: its panels in reading order for [direction]. [editedAt] decides between two edits. */
     data class Layout(val page: Int, val direction: ReadingDirection, val editedAt: Long, val panels: List<PanelRect>)
+
+    data class Sort(val folderUri: String, val path: String, val mode: SortMode, val descending: Boolean)
 }
 
 /**
@@ -69,6 +77,7 @@ object BackupFormat {
         layouts: List<PageLayoutEntity>,
         panels: List<LayoutPanelEntity>,
         files: List<LibraryFileEntity>,
+        sorts: List<FolderSortEntity> = emptyList(),
     ): Backup {
         val layoutsByBook = layouts.groupBy { it.bookId }
         val panelsByPage = panels.groupBy { it.bookId to it.pageIndex }
@@ -85,11 +94,12 @@ object BackupFormat {
                         .map { PanelRect(it.left, it.top, it.right, it.bottom) },
                 )
             }
-            val worthKeeping = b.lastOpenedAt > 0 || b.direction != null || b.page > 0 || b.panel > 0 || pages.isNotEmpty() || removed
+            val worthKeeping = b.lastOpenedAt > 0 || b.direction != null || b.page > 0 || b.panel > 0 || b.finished || pages.isNotEmpty() || removed
             if (!worthKeeping) return@mapNotNull null
-            Backup.Book(b.id, b.title, b.direction, b.page, b.panel, b.lastOpenedAt, b.pageCount, removed, pages)
+            Backup.Book(b.id, b.title, b.direction, b.page, b.panel, b.lastOpenedAt, b.pageCount, removed, pages, b.finished)
         }
-        return Backup(createdAt, settings, folders.map { Backup.Folder(it.uri, it.name) }, kept)
+        val sortList = sorts.map { Backup.Sort(it.folderUri, it.path, it.mode, it.descending) }
+        return Backup(createdAt, settings, folders.map { Backup.Folder(it.uri, it.name) }, kept, sortList)
     }
 
     fun write(backup: Backup): String = Json.write(
@@ -113,6 +123,7 @@ object BackupFormat {
                     "lastOpenedAt" to b.lastOpenedAt,
                     "pageCount" to b.pageCount,
                     "removed" to b.removed,
+                    "finished" to b.finished,
                     "layouts" to b.layouts.map { l ->
                         linkedMapOf(
                             "page" to l.page,
@@ -122,6 +133,9 @@ object BackupFormat {
                         )
                     },
                 )
+            },
+            "sorts" to backup.sorts.map {
+                linkedMapOf("folderUri" to it.folderUri, "path" to it.path, "mode" to it.mode.name, "descending" to it.descending)
             },
         ),
     )
@@ -165,24 +179,36 @@ object BackupFormat {
             ),
             folders = root.list("folders").map { val f = it.asObj(); Backup.Folder(f.string("uri"), f.string("name")) },
             books = books,
+            // Optional (added in 0.3.0). A sort this version doesn't know, from a newer one, is skipped.
+            sorts = (root["sorts"] ?: emptyList<Any>()).let { it as? List<*> ?: throw BadField("sorts") }.mapNotNull { readSort(it.asObj()) },
         )
+    }
+
+    private fun readSort(s: Map<*, *>): Backup.Sort? {
+        val mode = SortMode.entries.firstOrNull { it.name == s.string("mode") } ?: return null
+        return Backup.Sort(s.string("folderUri"), s.string("path"), mode, s.bool("descending"))
     }
 
     private fun readBook(b: Map<*, *>): Backup.Book {
         val id = b.string("id")
         if (id.isBlank()) throw BadField("id")
         val layouts = b.list("layouts").map { readLayout(it.asObj()) }
+        val page = b.count("page")
+        val pageCount = b.count("pageCount")
+        val lastOpenedAt = b.long("lastOpenedAt").also { if (it < 0) throw BadField("lastOpenedAt") }
         if (layouts.map { it.page }.toSet().size != layouts.size) throw BadField("a page twice")
         return Backup.Book(
             id = id,
             title = b.string("title"),
             direction = b["direction"]?.let { direction(it) ?: throw BadField("direction") },
-            page = b.count("page"),
+            page = page,
             panel = b.count("panel"),
-            lastOpenedAt = b.long("lastOpenedAt").also { if (it < 0) throw BadField("lastOpenedAt") },
-            pageCount = b.count("pageCount"),
+            lastOpenedAt = lastOpenedAt,
+            pageCount = pageCount,
             removed = b.bool("removed"),
             layouts = layouts,
+            // Optional (added in 0.3.0). Older backups: a comic left on its last page, as the library showed it then.
+            finished = if (b.containsKey("finished")) b.bool("finished") else lastOpenedAt > 0 && pageCount > 0 && page >= pageCount - 1,
         )
     }
 

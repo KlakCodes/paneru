@@ -1,5 +1,6 @@
 package com.klakcodes.paneru.home
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -21,6 +22,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -32,6 +34,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -43,7 +46,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -51,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -60,18 +66,31 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.klakcodes.paneru.R
+import com.klakcodes.paneru.library.FolderKey
+import com.klakcodes.paneru.library.FolderSort
+import com.klakcodes.paneru.library.LibraryTree
+import com.klakcodes.paneru.library.ReadingStatus
+import com.klakcodes.paneru.library.SortMode
 import com.klakcodes.paneru.library.backup.Backup
 import com.klakcodes.paneru.library.db.FolderEntity
-import com.klakcodes.paneru.library.db.LibraryItem
+import com.klakcodes.paneru.library.db.LibraryEntry
+import com.klakcodes.paneru.library.readFraction
+import com.klakcodes.paneru.library.status
 
 /** What the home screen can ask for. Kept together so the screen's signature stays readable. */
 class HomeActions(
-    val onOpen: (LibraryItem) -> Unit,
+    val onOpen: (LibraryEntry) -> Unit,
+    val onOpenFolder: (FolderKey) -> Unit,
+    /** Up one folder level. */
+    val onUp: () -> Unit,
+    val onSort: (FolderKey, FolderSort) -> Unit,
     val onContinue: () -> Unit,
     val onLinkFolder: () -> Unit,
     val onAddFile: () -> Unit,
     val onUnlinkFolder: (FolderEntity) -> Unit,
-    val onRemove: (LibraryItem) -> Unit,
+    val onRemove: (LibraryEntry) -> Unit,
+    /** Removes every comic in a folder from the library. */
+    val onRemoveFolder: (LibraryTree.FolderTile) -> Unit,
     val onRescan: () -> Unit,
     val onDismissProblem: () -> Unit,
     val onDismissError: () -> Unit,
@@ -81,10 +100,13 @@ class HomeActions(
     val onRelink: (Backup.Folder) -> Unit,
     val onDismissRelink: () -> Unit,
     val onDismissBackupNotice: () -> Unit,
+    /** Where a folder's grid was scrolled to (first item, offset), and remembering it. */
+    val savedScroll: (FolderKey) -> Pair<Int, Int>,
+    val saveScroll: (FolderKey, Int, Int) -> Unit,
 )
 
 /**
- * The start screen: the library as a grid of covers, most recently read first.
+ * The start screen: the library as a grid of folders and covers, following the linked folders' folders.
  *
  * @param opening a comic is being opened (the reader is copying or reading it).
  * @param error why the last comic couldn't be opened, if it couldn't.
@@ -103,15 +125,47 @@ fun HomeScreen(
 ) {
     var showFolders by remember { mutableStateOf(false) }
     var showAddMenu by remember { mutableStateOf(false) }
-    var removing by remember { mutableStateOf<LibraryItem?>(null) }
+    var removing by remember { mutableStateOf<LibraryEntry?>(null) }
+    var removingFolder by remember { mutableStateOf<LibraryTree.FolderTile?>(null) }
     var showMenu by remember { mutableStateOf(false) }
+    var showSort by remember { mutableStateOf(false) }
     var confirmRestore by remember { mutableStateOf(false) }
+
+    val listing = library.listing
+    // In a folder, Back goes up a level; at the top it leaves the app as usual.
+    BackHandler(enabled = library.canGoUp) { actions.onUp() }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Paneru") },
+                title = {
+                    Text(
+                        if (library.canGoUp && listing != null) listing.name else "Paneru",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                navigationIcon = {
+                    if (library.canGoUp) {
+                        IconButton(onClick = actions.onUp) {
+                            Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Up a folder")
+                        }
+                    }
+                },
                 actions = {
+                    if (listing != null && !library.isEmpty) {
+                        Box {
+                            IconButton(onClick = { showSort = true }) {
+                                Icon(painterResource(R.drawable.ic_sort), contentDescription = "Sort")
+                            }
+                            SortMenu(
+                                expanded = showSort,
+                                sort = listing.sort,
+                                onPick = { showSort = false; actions.onSort(listing.key, it) },
+                                onDismiss = { showSort = false },
+                            )
+                        }
+                    }
                     IconButton(onClick = actions.onRescan, enabled = library.scanning == null) {
                         Icon(painterResource(R.drawable.ic_refresh), contentDescription = "Look for new comics")
                     }
@@ -137,7 +191,7 @@ fun HomeScreen(
             )
         },
         floatingActionButton = {
-            if (library.items.isNotEmpty()) {
+            if (!library.isEmpty) {
                 Box {
                     ExtendedFloatingActionButton(
                         onClick = { showAddMenu = true },
@@ -162,10 +216,21 @@ fun HomeScreen(
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             when {
-                !library.loaded -> Unit
-                library.items.isEmpty() && library.scanning == null ->
+                !library.loaded || listing == null -> Unit
+                library.isEmpty && library.scanning == null ->
                     EmptyLibrary(library.folders.isNotEmpty(), continueTitle, library.foldersToRelink, actions)
-                else -> LibraryGrid(library, continueTitle, loadCover, actions, onLongPress = { removing = it })
+                // Each folder has its own grid, so each keeps its own scroll position.
+                else -> key(listing.key) {
+                    LibraryGrid(
+                        library,
+                        listing,
+                        continueTitle,
+                        loadCover,
+                        actions,
+                        onLongPress = { removing = it },
+                        onLongPressFolder = { removingFolder = it },
+                    )
+                }
             }
 
             if (opening || library.backupBusy) {
@@ -210,6 +275,21 @@ fun HomeScreen(
         )
     }
 
+    removingFolder?.let { folder ->
+        AlertDialog(
+            onDismissRequest = { removingFolder = null },
+            title = { Text("Remove “${folder.name}” from the library?") },
+            text = {
+                Text(
+                    (if (folder.comicCount == 1) "The comic in it leaves" else "All ${folder.comicCount} comics in it leave") +
+                        " the library, but your places in them are kept. No files are deleted.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { removingFolder = null; actions.onRemoveFolder(folder) }) { Text("Remove") } },
+            dismissButton = { TextButton(onClick = { removingFolder = null }) { Text("Cancel") } },
+        )
+    }
+
     // Problems from opening a comic (error) or from the library (problem), and backup results, one at a time.
     val message = error ?: library.problem ?: library.backupNotice
     if (message != null && !opening) {
@@ -222,6 +302,49 @@ fun HomeScreen(
             onDismissRequest = dismiss,
             text = { Text(message) },
             confirmButton = { TextButton(onClick = dismiss) { Text("OK") } },
+        )
+    }
+}
+
+private fun SortMode.label() = when (this) {
+    SortMode.Name -> "Name"
+    SortMode.RecentlyRead -> "Recently read"
+    SortMode.DateAdded -> "Date added"
+    SortMode.UnreadFirst -> "Unread first"
+}
+
+/** The two directions of a sort, in words that fit it: ascending first, then descending. */
+private fun SortMode.directionLabels() = when (this) {
+    SortMode.Name -> "A to Z" to "Z to A"
+    SortMode.RecentlyRead -> "Least recent first" to "Most recent first"
+    SortMode.DateAdded -> "Oldest first" to "Newest first"
+    SortMode.UnreadFirst -> "Unread first" to "Finished first"
+}
+
+/** How to sort the folder shown: the four orders, then ascending or descending. */
+@Composable
+private fun SortMenu(expanded: Boolean, sort: FolderSort, onPick: (FolderSort) -> Unit, onDismiss: () -> Unit) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        val check = @Composable { Icon(painterResource(R.drawable.ic_check), contentDescription = "Selected") }
+        for (mode in SortMode.entries) {
+            DropdownMenuItem(
+                text = { Text(mode.label()) },
+                // Picking another order starts it the natural way round (A to Z, most recent first...).
+                onClick = { onPick(if (mode == sort.mode) sort else FolderSort(mode, mode.defaultDescending)) },
+                trailingIcon = if (mode == sort.mode) check else null,
+            )
+        }
+        HorizontalDivider()
+        val (ascending, descending) = sort.mode.directionLabels()
+        DropdownMenuItem(
+            text = { Text(ascending) },
+            onClick = { onPick(sort.copy(descending = false)) },
+            trailingIcon = if (!sort.descending) check else null,
+        )
+        DropdownMenuItem(
+            text = { Text(descending) },
+            onClick = { onPick(sort.copy(descending = true)) },
+            trailingIcon = if (sort.descending) check else null,
         )
     }
 }
@@ -268,16 +391,28 @@ private fun ContinueButton(title: String, onClick: () -> Unit) {
     }
 }
 
+/** One folder's grid: its subfolders, then its comics. It remembers where it was scrolled to when it goes. */
 @Composable
 private fun LibraryGrid(
     library: LibraryState,
+    listing: LibraryTree.Listing,
     continueTitle: String?,
     loadCover: suspend (String) -> ImageBitmap?,
     actions: HomeActions,
-    onLongPress: (LibraryItem) -> Unit,
+    onLongPress: (LibraryEntry) -> Unit,
+    onLongPressFolder: (LibraryTree.FolderTile) -> Unit,
 ) {
+    val saved = remember { actions.savedScroll(listing.key) }
+    val gridState = rememberLazyGridState(saved.first, saved.second)
+    DisposableEffect(Unit) {
+        // Also when the reader takes over the screen, so coming back out lands in the same place.
+        onDispose { actions.saveScroll(listing.key, gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset) }
+    }
+    val atTop = listing.key.isTop
+
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 108.dp),
+        state = gridState,
         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 96.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -300,17 +435,26 @@ private fun LibraryGrid(
                 }
             }
         }
-        if (library.foldersToRelink.isNotEmpty()) {
+        if (atTop && library.foldersToRelink.isNotEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }, key = "relink") {
                 RelinkCard(library.foldersToRelink, actions)
             }
         }
-        if (continueTitle != null) {
+        if (atTop && continueTitle != null) {
             item(span = { GridItemSpan(maxLineSpan) }, key = "continue") {
                 ContinueButton(continueTitle, actions.onContinue)
             }
         }
-        items(library.items, key = { it.bookId }) { item ->
+        items(listing.folders, key = { "folder:${it.key.folderUri}\n${it.key.path}" }) { folder ->
+            FolderTile(
+                folder,
+                library.coverVersion,
+                loadCover,
+                onClick = { actions.onOpenFolder(folder.key) },
+                onLongClick = { onLongPressFolder(folder) },
+            )
+        }
+        items(listing.comics, key = { "comic:${it.bookId}" }) { item ->
             ComicTile(item, library.coverVersion, loadCover, onClick = { actions.onOpen(item) }, onLongClick = { onLongPress(item) })
         }
     }
@@ -319,7 +463,7 @@ private fun LibraryGrid(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ComicTile(
-    item: LibraryItem,
+    item: LibraryEntry,
     coverVersion: Int,
     loadCover: suspend (String) -> ImageBitmap?,
     onClick: () -> Unit,
@@ -327,10 +471,10 @@ private fun ComicTile(
 ) {
     // Loaded covers come from a memory cache, so looking again when coverVersion changes is cheap.
     val cover by produceState<ImageBitmap?>(null, item.bookId, coverVersion) { value = loadCover(item.bookId) }
-    val opened = item.lastOpenedAt > 0
+    val status = item.status
     val progressText = when {
-        !opened -> "Not started"
-        item.pageCount > 0 && item.page >= item.pageCount - 1 -> "Finished"
+        status == ReadingStatus.NotStarted -> "Not started"
+        status == ReadingStatus.Finished -> "Finished"
         item.pageCount > 0 -> "Page ${item.page + 1} of ${item.pageCount}"
         else -> "Started"
     }
@@ -361,7 +505,7 @@ private fun ComicTile(
                     modifier = Modifier.padding(8.dp),
                 )
             }
-            if (!opened) {
+            if (status == ReadingStatus.NotStarted) {
                 Text(
                     "New",
                     style = MaterialTheme.typography.labelSmall,
@@ -374,12 +518,8 @@ private fun ComicTile(
                 )
             }
         }
-        if (opened && item.pageCount > 0) {
-            LinearProgressIndicator(
-                progress = { (item.page + 1f) / item.pageCount },
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp).height(3.dp),
-                drawStopIndicator = {},
-            )
+        if (status != ReadingStatus.NotStarted && (item.pageCount > 0 || item.finished)) {
+            ProgressLine(item.readFraction)
         }
         Text(
             item.title,
@@ -387,6 +527,107 @@ private fun ComicTile(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun ProgressLine(fraction: Float) {
+    LinearProgressIndicator(
+        progress = { fraction },
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).height(3.dp),
+        drawStopIndicator = {},
+    )
+}
+
+/**
+ * A folder: its cover on a small stack of cards (so it can't be mistaken for one comic) with a folder
+ * badge, its name, how many comics it has and how many are unread, and how much of it has been read.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FolderTile(
+    folder: LibraryTree.FolderTile,
+    coverVersion: Int,
+    loadCover: suspend (String) -> ImageBitmap?,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val cover by produceState<ImageBitmap?>(null, folder.coverBookId, coverVersion) {
+        value = folder.coverBookId?.let { loadCover(it) }
+    }
+    val comics = if (folder.comicCount == 1) "1 comic" else "${folder.comicCount} comics"
+    val unread = if (folder.unreadCount == 0) "all read" else "${folder.unreadCount} unread"
+    val stackColour = MaterialTheme.colorScheme.outline
+
+    Column(
+        Modifier
+            .clip(MaterialTheme.shapes.small)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Remove from library")
+            .semantics(mergeDescendants = true) { contentDescription = "Folder ${folder.name}, $comics, $unread" },
+    ) {
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
+            // Two cards peeking out behind the cover, up and to the right.
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .padding(start = 10.dp, bottom = 10.dp)
+                    .clip(MaterialTheme.shapes.small)
+                    .background(stackColour.copy(alpha = 0.3f)),
+            )
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .padding(5.dp)
+                    .clip(MaterialTheme.shapes.small)
+                    .background(stackColour.copy(alpha = 0.55f)),
+            )
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .padding(top = 10.dp, end = 10.dp)
+                    .clip(MaterialTheme.shapes.small)
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center,
+            ) {
+                val image = cover
+                if (image != null) {
+                    Image(image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                } else {
+                    Icon(
+                        painterResource(R.drawable.ic_folder),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(40.dp),
+                    )
+                }
+                Icon(
+                    painterResource(R.drawable.ic_folder),
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(6.dp)
+                        .background(Color.Black.copy(alpha = 0.65f), MaterialTheme.shapes.extraSmall)
+                        .padding(4.dp)
+                        .size(16.dp),
+                )
+            }
+        }
+        if (folder.progress > 0f) ProgressLine(folder.progress)
+        Text(
+            folder.name,
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+        Text(
+            "$comics · $unread",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

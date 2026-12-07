@@ -1,8 +1,10 @@
 package com.klakcodes.paneru.library.backup
 
 import com.klakcodes.paneru.library.SavedLayout
+import com.klakcodes.paneru.library.SortMode
 import com.klakcodes.paneru.library.db.BookEntity
 import com.klakcodes.paneru.library.db.FolderEntity
+import com.klakcodes.paneru.library.db.FolderSortEntity
 import com.klakcodes.paneru.library.db.LayoutRows
 import com.klakcodes.paneru.library.db.LibraryFileEntity
 import com.klakcodes.paneru.panels.PanelRect
@@ -30,8 +32,13 @@ class BackupFormatTest {
                     Backup.Layout(4, RightToLeft, 1_763_000_000_000, listOf(PanelRect(0.5f, 0f, 1f, 0.5f), PanelRect(0f, 0f, 0.5f, 0.5f))),
                     Backup.Layout(9, LeftToRight, 0, listOf(PanelRect(0.1f, 0.2f, 0.9f, 0.8f))),
                 ),
+                finished = true,
             ),
             Backup.Book("ffff000011112222", "", null, 0, 0, 0, 0, removed = true, layouts = emptyList()),
+        ),
+        sorts = listOf(
+            Backup.Sort("", "", SortMode.RecentlyRead, descending = true),
+            Backup.Sort("content://tree/primary%3AComics", "Akira/Vol 1", SortMode.UnreadFirst, descending = false),
         ),
     )
 
@@ -147,5 +154,34 @@ class BackupFormatTest {
         val empty = Backup(0, settings, emptyList(), emptyList())
         assertEquals(empty, BackupFormat.parse(BackupFormat.write(empty)))
         assertFalse(BackupFormat.write(empty).contains("null"))
+    }
+
+    @Test
+    fun `backups from before 0_3_0 have no finished flags or sorts`() {
+        val lastPage = Backup.Book("end", "At the end", null, page = 19, panel = 0, lastOpenedAt = 5, pageCount = 20, removed = false, layouts = emptyList())
+        val old = sample.copy(books = sample.books + lastPage, sorts = emptyList())
+        val text = BackupFormat.write(old).replace(",\"finished\":true", "").replace(",\"finished\":false", "").replace(",\"sorts\":[]", "")
+        assertTrue("finished" !in text && "sorts" !in text)
+        val read = BackupFormat.parse(text)
+        // A comic left on its last page counts as finished, as the library showed it then; others don't.
+        assertEquals(listOf(false, false, true), read.books.map { it.finished })
+        assertEquals(emptyList<Backup.Sort>(), read.sorts)
+    }
+
+    @Test
+    fun `a sort order this version doesn't know is skipped, a damaged one refuses the backup`() {
+        val text = field(BackupFormat.write(sample), "\"mode\":\"UnreadFirst\"", "\"mode\":\"Shuffle\"")
+        assertEquals(listOf(sample.sorts[0]), BackupFormat.parse(text).sorts)
+        val damaged = field(BackupFormat.write(sample), "\"descending\":true", "\"descending\":\"yes\"")
+        assertEquals(BackupFormat.DAMAGED, assertThrows(BackupException::class.java) { BackupFormat.parse(damaged) }.message)
+    }
+
+    @Test
+    fun `finished comics and folder sorts go in the backup`() {
+        val books = listOf(BookEntity("done", "Done", finished = true))
+        val sorts = listOf(FolderSortEntity("content://tree/t", "Series", SortMode.DateAdded, true))
+        val backup = BackupFormat.fromRows(9, settings, emptyList(), books, emptyList(), emptyList(), emptyList(), sorts)
+        assertEquals(listOf(true), backup.books.map { it.finished })
+        assertEquals(listOf(Backup.Sort("content://tree/t", "Series", SortMode.DateAdded, true)), backup.sorts)
     }
 }

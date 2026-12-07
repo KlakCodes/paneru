@@ -1,6 +1,8 @@
 package com.klakcodes.paneru.library.backup
 
+import com.klakcodes.paneru.library.SortMode
 import com.klakcodes.paneru.library.db.BookEntity
+import com.klakcodes.paneru.library.db.FolderSortEntity
 import com.klakcodes.paneru.library.db.PageLayoutEntity
 import com.klakcodes.paneru.panels.PanelRect
 import com.klakcodes.paneru.panels.ReadingDirection.LeftToRight
@@ -157,5 +159,26 @@ class BackupMergeTest {
         assertEquals("Restored 1 comic and 1 edited page.", summary(1, 1))
         assertEquals("Restored 2 comics.", summary(2, 0))
         assertTrue(summary(0, 0).startsWith("Nothing to restore"))
+    }
+
+    @Test
+    fun `a comic finished on either side is finished`() {
+        val here = listOf(BookEntity("a", "Title a", lastOpenedAt = 10, finished = true), BookEntity("b", "Title b", lastOpenedAt = 10))
+        val plan = BackupMerge.plan(
+            backup(book("a", at = 5), book("b", at = 5).copy(finished = true), book("c", at = 5).copy(finished = true)),
+            current(here),
+        )
+        // "a" stays finished here and is unchanged; "b" becomes finished; "c" arrives finished.
+        assertEquals(listOf("b" to true, "c" to true), plan.books.map { it.id to it.finished })
+    }
+
+    @Test
+    fun `the backup's folder sorts are restored`() {
+        val sorts = listOf(Backup.Sort("", "", SortMode.Name, descending = true), Backup.Sort("content://tree/t", "S", SortMode.DateAdded, false))
+        val plan = BackupMerge.plan(Backup(0, settings, emptyList(), emptyList(), sorts), current())
+        assertEquals(
+            listOf(FolderSortEntity("", "", SortMode.Name, true), FolderSortEntity("content://tree/t", "S", SortMode.DateAdded, false)),
+            plan.sorts,
+        )
     }
 }
