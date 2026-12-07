@@ -1,5 +1,57 @@
 # Changelog
 
+## 0.3.0-alpha — 7 December 2026
+
+Your library now follows your folders, can be sorted, and offers the next comic when you finish one.
+
+This version installs over 0.2.0-alpha and keeps your places, panel fixes and removed comics. Making a
+backup first (**⋮ → Back up reading data**) is still a good idea.
+
+### New
+
+- **Folders in the library.** The library now follows the folders inside your linked folder, so series
+  stay together. Tap a folder to open it; folders can be nested as deep as you like (Series → Arc →
+  Volumes). The top bar shows where you are, and the back arrow or Back goes up a level. Each folder
+  shows a cover, how many comics it has and how many are unread, and how much of it you've read. Folders
+  with no comics in them aren't shown. When you close a comic, you're back in the same folder, scrolled
+  to where you were.
+- **More than one linked folder?** Each one is a folder at the top of the library. Comics you added on
+  their own are at the top too.
+- **Sorting.** The new sort button orders a folder by **Name** (Vol 2 before Vol 10), **Recently read**,
+  **Date added** or **Unread first**, either way round. Folders always come first. Each folder remembers
+  its own order: folders start on Name, the top of the library on Recently read.
+- **Finishing a comic.** Reaching the last page (the last panel, panel by panel) marks a comic as
+  finished, and unread counts and progress use that. Go forward once more and a small panel offers the
+  **next comic in the same folder**, with its cover, or takes you **back to the library**. Back, or a
+  tap outside it, leaves you on the last page. It works the manga way round in manga mode too.
+- **Remove a whole folder** by long-pressing it. As with single comics, your places are kept and no
+  files are deleted.
+- Backups now include which comics you've finished and how each folder is sorted. Older versions of
+  Paneru can still read new backups, and backups from 0.2.0 restore fine.
+
+### Good to know
+
+- Comics you'd already read to their last page count as finished. Comics already in your library count
+  as added on the day you linked their folder.
+- The first time Paneru starts after the update, it sorts your comics into their folders. This is quick
+  (it doesn't read the comics again), but for a moment they may all appear at the top level.
+- The same comic in two folders now shows in both, sharing one reading position.
+- The next comic is the next one by file name, and only in the same folder. There's no "mark as unread"
+  yet, and going back to the start of a finished comic doesn't make it unread.
+
+### Known limitations
+
+- Backups are only made when you ask for one, and nothing is synced between devices.
+- RAR 5 CBRs can't be opened yet (re-saving them as CBZ works), nor can password-protected comics.
+- Panels split by art running across the gutter, panels without borders that have speech bubbles across
+  the gaps, and overlapping panels may be joined into one. Fix them with **Edit panels**.
+
+### Installing
+
+1. On your phone, download `Paneru-0.3.0-alpha.apk` from this release.
+2. Open it. If Android asks, allow your browser or file manager to **install unknown apps**, then go back
+   and tap **Install**. It installs over 0.2.0-alpha.
+
 ## 0.2.0-alpha — 6 December 2026
 
 Comics open faster, and you can now back up your reading data.
