@@ -1,5 +1,60 @@
 # Changelog
 
+## 0.4.0-alpha — 7 December 2026
+
+Paneru has its own look, a Settings screen, and can now back itself up.
+
+This version installs over 0.3.0-alpha and keeps your places, panel fixes, folders and settings.
+
+### New
+
+- **A look of its own.** Cream paper, ink and red, taken from the app icon, in light or dark. All text
+  is easy to read on its background, covers and folder tiles included. Headings use a bold, slightly
+  narrow typeface. The reader stays black, since comics read best on black, but its bars and the
+  end-of-comic panel now match the rest of the app.
+- **Settings**, in the library's **⋮** menu:
+  - **Theme**: follow the phone, or always light or dark. **Colours**: Paneru's own, or your wallpaper's
+    (Android 12 and newer).
+  - **Keep the screen on while reading** (on to start with).
+  - **Turn pages with the volume buttons**: volume down goes forward, up goes back, in manga too. Only
+    while a comic is open; the rest of the time they change the volume as usual.
+  - **Animation speed** for the glide between panels and the page slide: slow, normal, fast or off.
+    Android's "Remove animations" setting turns them off too.
+  - **Tap zones**: as before (in manga the left side goes forward), or **left side always goes back**.
+  - **Reading direction for new comics**: Western, manga, or the same as the last comic (as before).
+  - **About**: the version, a link to Paneru on GitHub, and the licences of the fonts and libraries in it.
+- **Automatic backups.** In **Settings → Backups**, turn on automatic backups and choose a folder.
+  Paneru backs up daily or weekly, without needing to be open, but only when something has changed. It
+  keeps the newest 5, 10 or 30 backups and deletes older ones. It only ever deletes its own automatic
+  backups, never anything else in the folder. **Back up now** makes one straight away. Settings shows when
+  the last backup was made, or why it couldn't be. If backups keep failing, you get one quiet
+  notification. Choose a folder your cloud drive syncs to keep copies off the phone.
+- **Restore from backup** now opens in the automatic backups' folder.
+- Backups now include all your settings. Older versions of Paneru can still read new backups, and
+  backups from earlier versions restore fine (your current settings are kept).
+
+### Good to know
+
+- On Android 13 and newer, Paneru asks to send notifications when you turn on automatic backups. It only
+  uses them to tell you backups have failed several times; saying no is fine.
+- Automatic backups run when Android finds it convenient, so a daily one can come a few hours late, and
+  none is made while the battery is low.
+- Restoring a backup brings back its settings, but not whether automatic backups are on or which folder
+  they use: those stay as they are on this phone.
+
+### Known limitations
+
+- Nothing is synced between devices.
+- RAR 5 CBRs can't be opened yet (re-saving them as CBZ works), nor can password-protected comics.
+- Panels split by art running across the gutter, panels without borders that have speech bubbles across
+  the gaps, and overlapping panels may be joined into one. Fix them with **Edit panels**.
+
+### Installing
+
+1. On your phone, download `Paneru-0.4.0-alpha.apk` from this release.
+2. Open it. If Android asks, allow your browser or file manager to **install unknown apps**, then go back
+   and tap **Install**. It installs over 0.3.0-alpha.
+
 ## 0.3.0-alpha — 7 December 2026
 
 Your library now follows your folders, can be sorted, and offers the next comic when you finish one.

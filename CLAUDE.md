@@ -27,7 +27,10 @@ feature list, controls and roadmap.
 - Room 2.7.0 with KSP 2.2.10-2.0.2 (same as RecipeBox). Schemas are exported to `app/schemas` and checked
   in. No destructive fallback: a schema change needs a version bump, a Migration and a MigrationTestHelper
   test (add `room-testing`, as RecipeBox does).
-- No icon library: icons are hand-written vector drawables in `res/drawable` (`ic_*.xml`, white fill).
+- No icon library: icons are hand-written vector drawables in `res/drawable` (`ic_*.xml`, white fill), except
+  `ic_pa_mark.xml` (the icon's red panel with パ, fixed colours, next to "Paneru" in the library title) and
+  `ic_notification.xml` (that panel with パ cut out, even-odd fill).
+- WorkManager 2.10.0 (same as BearInMind), for automatic backups.
 - App ID and namespace: `com.klakcodes.paneru`. Release builds are signed with Paneru's release key (see Releasing).
 
 ## Architecture
@@ -179,18 +182,53 @@ feature list, controls and roadmap.
   an unknown mode is skipped. `LibraryDao.restore` plans and writes in one transaction. `library/Backups.kt` (in `AppContainer`) does the file I/O through
   the pickers in MainActivity, restores the view settings into `ReadingStore`, and keeps the backup's
   folders that aren't linked here (`ReadingStore.foldersToRelink`) for the home screen's re-link card.
+  `Backups.snapshot()` builds the current backup (manual and automatic use it). The format is still
+  `VERSION` 1: the Settings screen's settings (0.4.0) are optional keys in `settings` (`Backup.Preferences`,
+  all nullable; a missing or unknown value keeps the phone's, a wrong type is DAMAGED; `applyTo`). Automatic
+  backups' on/off and folder are never in a backup.
   **Bump `BackupFormat.VERSION`** only for changes old versions can't read; new optional fields are ignored by
-  older readers. A new per-comic field should go in the backup too.
+  older readers. A new per-comic field or setting should go in the backup too.
 - `PaneruApp.kt`: the Application and `AppContainer`, a small hand-rolled container holding the database,
-  `ReadingStore`, `BookStore`, `Library`, `ComicOpener` and `Backups`. ViewModels get it with `app.container`.
+  `ReadingStore`, `BookStore`, `Library`, `ComicOpener`, `Backups` and `AutoBackups`. ViewModels get it with `app.container`.
 - `library/BookStore.kt`: the repository for everything per comic. Every call goes through one Mutex, so
   writes land in the order they were asked for, and the first call imports data from before Room.
   `SavedLayout` keeps panels in the order they were edited for and re-sorts with `ReadingOrder` when the
   comic is read the other way. Zero or one panel means the page is shown whole.
-- `library/ReadingStore.kt`: SharedPreferences, app-wide settings only: the comic kept for "Continue
+- `library/ReadingStore.kt`: SharedPreferences (file "reading"), app-wide settings only: the comic kept for "Continue
   reading" (id, title, and its library Uri if it has one), `wasReading` (set while a comic is open; if the app restarts with it set, the
-  ViewModel reopens the comic), the last-used direction (the default for new comics), the whole-pages and
-  outlines settings, the folders to link again after a restore, and `importedToRoom`.
+  ViewModel reopens the comic), the last-used direction, the whole-pages and
+  outlines settings, the folders to link again after a restore, `importedToRoom`, the Settings screen's
+  `settings` (`StateFlow<AppSettings>`, changed with `updateSettings`, enums stored by name) and `autoBackup`
+  (`StateFlow<AutoBackupState>`: folder, last backup, fingerprint, last check, failures; written with
+  `commit()` since the worker can be stopped any time). No DataStore: prefs were enough.
+- Settings. `settings/AppSettings.kt` (pure, `AppSettingsTest`): `ThemeMode`, `ColourChoice` (Paneru /
+  Wallpaper), `AnimationSpeed` (`scale`; `durationScale(systemAnimationsOff)`, and `scaledMillis`),
+  `TapZones.isForward(right, rtl)`, `NewComicDirection.resolve(last)`, `BackupFrequency`, keep limits
+  (`KEEP_CHOICES` 5/10/30). **Enum names are stored (prefs and backups): don't rename them.**
+  `settings/AutoBackupState.kt` (pure): the state and `BackupStatusText` (the Settings screen's wording,
+  "today 09:12"). `SettingsScreen`/`SettingsViewModel`: shown by MainActivity instead of the library while
+  `showSettings` (saved in the instance state; the notification's `ACTION_SHOW_SETTINGS` intent sets it).
+  About lists font and library licences; the OFL text is `res/raw/ofl.txt` (Roboto Flex's, also covering
+  the Noto Sans CJK shapes in the icon).
+- Reader settings: `ReaderScreen` takes `AppSettings`. Keep screen on: `FLAG_KEEP_SCREEN_ON` in a
+  DisposableEffect, only while ReaderScreen is composed. Volume buttons: `MainActivity.onKeyDown/onKeyUp`
+  (not `dispatchKeyEvent`, which lint flags as restricted on ComponentActivity) consume volume keys only while
+  `reader.state.isOpen` and the setting is on; repeats are ignored. Animation speed: `motion` scales
+  `PageView`'s camera (`CAMERA_MILLIS`) and spotlight, the page slide, and `ReaderZoom.motionScale`;
+  `ValueAnimator.areAnimatorsEnabled()` false means Off (other system scales Compose applies itself).
+- Automatic backups. `library/backup/BackupFiles.kt` (pure, `BackupFilesTest`): names
+  `paneru-backup-YYYY-MM-DD-HHmm.json`; `toDelete(names, keep)` only ever picks names matching that exactly
+  (never hand-saved backups or other files), oldest first by name; `fingerprint` (SHA-256 of the backup
+  written with createdAt 0 and rows sorted) and `hasChanged`. `library/AutoBackups.kt`: `AutoBackups`
+  (folder via OpenDocumentTree with persisted read+write; an old folder's permission is released, keeping
+  read if it's a linked comic folder), the unique periodic job `automatic-backup` (`BackupWorker`, a
+  CoroutineWorker; battery-not-low; re-scheduled with UPDATE whenever on/off, frequency or folder change, and
+  `ensureScheduled` with KEEP from MainActivity.onCreate), one Mutex for scheduled runs and "Back up now".
+  A run lists the folder first (so an unreachable one is reported), skips writing if the fingerprint is
+  unchanged (records `lastCheckedAt`), writes via `DocumentsContract.createDocument` (or over a same-name
+  file), deletes a half-written file, then prunes. Failures are recorded as text; after 3 in a row one
+  low-importance notification on channel "backups" (needs POST_NOTIFICATIONS, asked for when turning
+  backups on; a success cancels it). The worker always returns success.
 - Pre-Room data import: `LegacyImport` (pure, JVM-tested) turns the old per-comic prefs keys (`rtl_`,
   `page_`, `panel_` + id) and the old `filesDir/layouts/<bookId>.txt` files (read by `LegacyLayoutFiles`)
   into rows. `LegacyStorage` does the reading on the phone. `BookStore` inserts the rows in one transaction,
@@ -272,6 +310,17 @@ feature list, controls and roadmap.
   A one-finger drag whose down is inside them neither swipes nor pans (it's the system's Back, or a bar
   swipe-in; when Back pilfers the pointers Compose ends the gesture, which must not count as a swipe).
   Taps, double taps and pinches there are unaffected. No `setSystemGestureExclusionRects`.
+- Look. `ui/theme/Colours.kt`: `PaneruColours` (Cream `#F7F3EA`, Ink `#141413`, Red `#D7263D` for fills
+  only; `light` uses `#B81D33` as primary because the icon red is 4.48:1 on cream; `dark` uses soft red
+  `#FF8088`; `ReaderBar` is Ink at 92%). **Every text pair is checked for 4.5:1 in `PaneruColoursTest`**
+  (including reader bars over black and white pages): run it after any colour change. `Type.kt`:
+  Roboto Flex (`res/font/roboto_flex.ttf`, the same file as RecipeBox) at width 84, Bold to Black, for
+  display, headline and titleLarge; everything else the system sans. `Theme.kt`: `PaneruTheme(dark,
+  colours)` (dynamic colour only when Wallpaper and Android 12+), `ReaderTheme` (always `PaneruColours.dark`;
+  ReaderScreen wraps itself in it, so its bars, end panel, Edit panels and their dialogs match), shapes
+  4/8/12/16/28dp. MainActivity re-runs `enableEdgeToEdge` with the app's dark/light (a DisposableEffect
+  composed before the reader, so FullScreenReading captures the right values). Window background
+  (start-up only): cream, ink in `values-night`; `values-v31` adds the cream splash with the icon.
 - `reader/EditPanelsScreen.kt`: "Edit panels". The whole page fitted to the screen, numbered outlines
   (the shared `drawPanelOutline` from PageView), handles on a single selected panel (48dp touch targets),
   and a wrapping toolbar. Only transient gesture state (the drag in progress) lives in the composable.
@@ -317,7 +366,9 @@ Since 0.2.0-alpha, releases are signed with Paneru's own **release key**:
 - Never write to the user's linked folders, and never delete their files.
 - Any new detection change gets a synthetic-page test in `PanelDetectorTest` (see the `TestPage` helper).
   Editing changes get tests in `PanelEditsTest`, `PanelEditSessionTest` and `ReadingOrderTest`;
-  zoom maths changes in `ZoomGeometryTest`; library tree and sorting changes in `LibraryTreeTest`. Storage
+  zoom maths changes in `ZoomGeometryTest`; library tree and sorting changes in `LibraryTreeTest`; settings
+  rules and backup status wording in `AppSettingsTest`; automatic-backup names, pruning and change detection in
+  `BackupFilesTest`; colour changes must keep `PaneruColoursTest` passing. Storage
   logic that can be pure goes in JVM tests (`LayoutRowsTest`, `LegacyImportTest`, ...); anything touching Room
   goes in the instrumented tests (`BookStoreTest`, `LibraryDaoTest`, in-memory databases). Every schema
   change gets a migration and a `MigrationTest` case.

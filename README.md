@@ -5,8 +5,8 @@
 A comic and manga reader for Android that finds the panels on each page and shows them one at a time,
 gliding from panel to panel, so you rarely need to pinch and zoom.
 
-Stack: Kotlin · Jetpack Compose (Material 3) · Coroutines/StateFlow · Room. No native libraries: panel
-detection is plain Kotlin.
+Stack: Kotlin · Jetpack Compose (Material 3) · Coroutines/StateFlow · Room · WorkManager. No native
+libraries: panel detection is plain Kotlin.
 
 ## Install
 
@@ -57,6 +57,12 @@ open it and allow the install. Paneru needs Android 8.0 or newer. Releases are e
 - **Back up and restore** your places, reading directions, edited panels and settings to a small file
   you keep wherever you like. Restoring adds the backup to what's on the phone (the more recently read
   place wins), and offers to link your folders again.
+- **Automatic backups**, daily or weekly, into a folder you choose, only when something has changed.
+  The newest 5, 10 or 30 are kept.
+- **Its own look:** cream paper, ink and red, from the app icon, in light or dark (or your wallpaper's
+  colours on Android 12+). The reader stays black, since comics read best on black.
+- **Reading settings:** keep the screen on, turn pages with the volume buttons, animation speed, which
+  side of the screen goes back, and the direction new comics start in.
 
 ### Library
 
@@ -72,7 +78,8 @@ open it and allow the install. Paneru needs Android 8.0 or newer. Releases are e
 | Look for new comics | The refresh button at the top (it also happens when the app starts). |
 | Unlink a folder | The folder button at the top, then **Unlink**. |
 | Back up | **⋮ → Back up reading data**, then choose where to save the file. Keep a copy off the phone. |
-| Restore | **⋮ → Restore from backup**, then pick a backup file. Link your folders again if asked. |
+| Restore | **⋮ → Restore from backup**, then pick a backup file (the picker starts in the automatic backups' folder). Link your folders again if asked. |
+| Settings | **⋮ → Settings**. |
 
 With one linked folder, the library opens at the top of it. With several, each linked folder is a folder
 of its own at the top. Comics added on their own are always at the top level. Folders with no comics
@@ -100,12 +107,40 @@ forward once more (tap or swipe, the manga way round in manga mode) shows a smal
 Back, or a tap outside the panel, closes it and leaves you on the last page. The last comic in a folder,
 comics added on their own and comics opened with "Open with" only offer Back to library.
 
+### Settings
+
+Open them with **⋮ → Settings** in the library.
+
+| Setting | What it does |
+| --- | --- |
+| **Theme** | System (follows the phone), Light or Dark. |
+| **Colours** | Paneru (cream, ink and red) or Wallpaper (your wallpaper's colours, Android 12+). The reader is always dark. |
+| **Keep the screen on while reading** | On by default. Only while a comic is open. |
+| **Turn pages with the volume buttons** | Off by default. Volume down goes forward, volume up back, in Western and manga alike. Only while a comic is open; everywhere else the buttons change the volume. |
+| **Animation speed** | Slow, Normal, Fast or Off, for the glide between panels and the page slide. Android's "Remove animations" turns them off too. |
+| **Tap zones** | "Follow reading direction" (in manga the left side goes forward) or "Left side always goes back". Swipes always follow the reading direction. |
+| **Reading direction for new comics** | Same as the last comic (the default), Western or Manga. Comics you've read before keep their own. |
+| **Automatic backups** | On or off, the **backup folder**, **how often** (daily or weekly) and how many to **keep** (5, 10 or 30). **Back up now** makes one straight away. Below them: when the last backup was made, or why it couldn't be. |
+| **About** | The version, a link to this repository, and the licences of the bundled fonts and libraries. |
+
+**Automatic backups** are the same file as **Back up reading data**, named
+`paneru-backup-YYYY-MM-DD-HHmm.json`. A scheduled backup is only made when something has changed (a page
+read, a panel fixed, a setting changed...). Once there are more than the number to keep, the oldest
+automatic backups are deleted. Only files named exactly like that are ever deleted: anything else in the
+folder, including backups you saved by hand, is left alone. If the folder can't be reached (deleted, or
+on storage that's gone), Settings says so; after three failures in a row there's one quiet notification,
+which you can turn off in Android's settings for Paneru ("Backup problems"). Backups run in the
+background, also after a restart, without Paneru being open.
+
+All settings go in backups, except automatic backups' on/off and folder, which belong to the phone.
+
 ### Controls
 
 | Gesture | Western (left to right) | Manga (right to left) |
 | --- | --- | --- |
-| Tap right third / swipe left | Next (past the last page: the end panel) | Previous |
-| Tap left third / swipe right | Previous | Next (past the last page: the end panel) |
+| Tap right third / swipe left | Next (past the last page: the end panel) | Previous (a tap goes next with **Left side always goes back**) |
+| Tap left third / swipe right | Previous | Next (a tap goes back with **Left side always goes back**) |
+| Volume down / up (if turned on in Settings) | Next / previous | Same |
 | Tap the middle | Show or hide the controls (and the status and navigation bars with them) | Same |
 | Swipe in from the top or bottom edge | Show the status and navigation bars briefly, over the page | Same |
 | Zoom | Pinch, or double-tap the middle. While zoomed, drag with one finger to look around; double-tap again to go back | Same |
@@ -230,7 +265,8 @@ pages.
 - Detection results aren't saved: pages without hand edits are detected again each time they're opened
   (it's fast). Positions, directions and hand-edited layouts are kept in a database in the app's storage,
   so they go if the app is uninstalled or its storage is cleared: make a backup (**⋮ → Back up reading data**)
-  and keep it off the phone. Backups aren't made automatically, and nothing is synced between devices.
+  and keep it off the phone, or turn on automatic backups into a folder that's synced or backed up
+  elsewhere. Nothing is synced between devices.
 - **Swipes from the very edge of the screen don't turn the page.** With gesture navigation, a swipe in
   from the left or right edge is Android's Back (which leaves the zoom or closes the comic), and a swipe from the top or
   bottom edge brings in the system bars. Start a page-turning swipe a little way in from the edge. Taps
@@ -242,6 +278,11 @@ pages.
   PDFs) are only as sharp as those pictures. Drags while zoomed don't glide on after the finger lifts.
 - **Edit panels works on one page at a time** and on whole rectangles only: no slanted or polygon panels,
   no zooming while editing, and only one panel can be moved at a time.
+- **Automatic backups aren't to the minute:** Android runs them when it suits the battery, so a daily
+  backup can come a few hours late, and none is made while the battery is low. A cloud folder works only
+  if its app lets Paneru write there (most do through the system folder picker).
+- **Wallpaper colours** follow Android's own colour choices; Paneru only checks the contrast of its own
+  palette.
 - Panels are edited for the current reading direction. If you switch a comic between Western and manga
   after editing, the edited panels are kept but put back in automatic order for the new direction.
 
@@ -249,7 +290,8 @@ pages.
 
 ```
 app/src/main/java/com/klakcodes/paneru/
-├── MainActivity.kt          Folder and file pickers, "Open with" intent, switches between home and reader
+├── MainActivity.kt          Folder and file pickers, "Open with" intent, volume buttons, switches between home,
+│                            settings and reader
 ├── PaneruApp.kt             Application and the small AppContainer (database, BookStore, Library)
 ├── comic/                   Comic files (PageArchive: ZipFile, junrar, Commons Compress; EpubPages: EPUB page order;
 │                            PdfPageArchive: PdfRenderer;
@@ -260,7 +302,8 @@ app/src/main/java/com/klakcodes/paneru/
 ├── library/                 BookStore (per-comic data in Room: position, direction, finished, edited panels),
 │   │                        Library (linked folders, scanning, covers), LibraryTree (folders, sorting and
 │   │                        read next, pure Kotlin), ComicOpener (which comic to open, and how),
-│   │                        Backups, ReadingStore (app settings), the one-time import from pre-Room storage
+│   │                        Backups, AutoBackups (automatic backups and their WorkManager job),
+│   │                        ReadingStore (app settings), the one-time import from pre-Room storage
 │   ├── backup/              The backup file (JSON) and the restore merge rules (pure Kotlin)
 │   └── db/                  Room database, entities and DAO
 ├── panels/                  PanelDetector, ReadingOrder, PanelEdits and PanelEditSession (all pure Kotlin),
@@ -270,7 +313,9 @@ app/src/main/java/com/klakcodes/paneru/
 │                            ReaderZoom and ZoomGeometry (pinch-to-zoom; the maths is pure Kotlin),
 │                            PageView (the animated camera, spotlight and outlines), EditPanelsScreen
 ├── home/                    The library screen (folders and covers, sorting) and its LibraryViewModel
-└── ui/theme/                Dark Material 3 theme with dynamic colour
+├── settings/                The Settings screen, its ViewModel, and the settings and backup-status rules (pure Kotlin)
+└── ui/theme/                Paneru's colours (light, dark, reader), Roboto Flex headings, shapes
+app/src/main/res/font/       Roboto Flex (SIL Open Font License; its licence is in res/raw/ofl.txt)
 art/                         The app icon as an SVG and the 512px Play Store image
 app/schemas/                 Exported Room schemas (checked in, for testing future migrations)
 samples/test-pages.cbz       Five generated pages: a grid, mixed rows, slanted manga panels and a splash page
