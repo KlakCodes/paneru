@@ -125,32 +125,58 @@ feature list, controls and roadmap.
   `samples/test-pages.cbr`, `.cb7`, `.pdf` and `.epub` were written with it. The `samples/` folder is also the
   androidTest assets, and `SampleComicsTest` checks every sample reads the same as the CBZ on the phone (PDF
   pages by shape and colour, since they're drawn rather than decoded).
-- `library/db/`: Room, `paneru.db` (version 3; each migration is tested in `MigrationTest`). `books` (id,
-  title, direction or null if never chosen, page, panel, lastOpenedAt, pageCount, hideWhenFound), `page_layouts` (bookId +
+- `library/db/`: Room, `paneru.db` (version 4; each migration is tested in `MigrationTest`). `books` (id,
+  title, direction or null if never chosen, page, panel, lastOpenedAt, pageCount, hideWhenFound, finished), `page_layouts` (bookId +
   pageIndex, the direction the panels were ordered for, editedAt: 0 for edits before version 3), `layout_panels` (bookId + pageIndex + position, rect
-  in columns x0/y0/x1/y1, since LEFT and RIGHT are SQL keywords), `folders` (tree Uri, name) and
+  in columns x0/y0/x1/y1, since LEFT and RIGHT are SQL keywords), `folders` (tree Uri, name, addedAt),
   `library_files` (document Uri, folderUri or null for a single added comic, name, size, lastModified,
-  bookId or null when not a readable comic, hidden). Deleting a folder cascades to its files; books are
-  never deleted. `LibraryDao.libraryItems()` is the grid: one row per visible book, most recently read
-  first, then by title. `LibraryDao` is an abstract class so it can have `@Transaction` methods.
-  `LayoutRows` converts layouts to and from rows (pure, JVM-tested).
+  bookId or null when not a readable comic, hidden, path, addedAt) and `folder_sorts` (folderUri + path,
+  mode, descending; ("", "") is the top level; no foreign key, so a sort survives unlinking). Deleting a
+  folder cascades to its files; books are never deleted. `LibraryDao.libraryEntries()` gives every visible
+  comic file with its book's reading data (`LibraryEntry`), which `LibraryTree` builds the library from;
+  `entriesIn(folderUri, path)` is one folder, for Read next. `LibraryDao` is an abstract class so it can
+  have `@Transaction` methods. `LayoutRows` converts layouts to and from rows (pure, JVM-tested).
+  Migration 3 → 4: `path` starts as "" (the next scan fills it in as a move, without re-reading), file
+  `addedAt` is the folder's `addedAt` (single comics: migration time), and a comic left on its last page
+  with `lastOpenedAt` > 0 becomes `finished`.
+- `library/LibraryTree.kt` (pure, `LibraryTreeTest`): the library as folders. `FolderKey(folderUri, path)`,
+  `FolderKey.Top` = ("", ""). `build(entries, linked)`: folders exist only where comics are (so empty ones
+  never show); one linked folder → its contents are the top level; several → each is a top-level folder;
+  single added comics are always at the top; a comic is shown once per folder (deduped by bookId), but in
+  every folder it's in. A `Folder` has its subtree stats (distinct comics, unread = not finished, progress
+  = mean of `readFraction`, last read, newest). `SortMode` (Name with `NaturalOrder`, RecentlyRead,
+  DateAdded, UnreadFirst: not started → in progress → finished) and `FolderSort(mode, descending)`;
+  `descending` reverses the primary key only, ties always go by name A to Z. Picking a mode starts it at
+  `defaultDescending` (Recently read and Date added newest first). Defaults: Top is Recently read
+  descending, every other folder Name ascending. `cover` is the folder's first comic in its own sort, else
+  its first subfolder's cover (in the folder's sort). `listing` gives sorted folder tiles then comics.
+  `stackFor`/`resolve` build and repair the back stack. `nextByName` is Read next: same folder only, name
+  order whatever the folder's sort.
+- Sort names (`SortMode`) are stored by name in Room and backups: don't rename them.
 - `library/Library.kt`: linked folders via the Storage Access Framework (persistable read permission on
   the tree; files are read in place, never copied or changed), single comics (persistable permission on
   the document), scanning, and covers (`filesDir/covers/<bookId>.jpg`, 300px wide, plus a 16 MB LruCache).
   A scan walks each tree (subfolders up to 8 deep, hidden ones skipped), and `LibraryScan.plan` (pure)
   decides which files are new or changed (by size and lastModified), which comics lack a cover (re-read to
-  repair them; an empty cover file marks one that can't have a cover), and which files are gone. Each new file is
+  repair them; an empty cover file marks one that can't have a cover), which files are gone, and which known,
+  unchanged files have a new `path` or name (`moved`: updated without reading). The walk records each file's
+  folder path relative to the linked folder ("Series/Arc"), so the tree is built from Room, never by walking
+  SAF when the screen opens. A new file's `addedAt` is when it was first found. Each new file is
   read once by `ComicInspector`. Scans run one at a time in the Library's own app-wide scope, and book rows go
   through `BookStore.withLock` so they come after the pre-Room import. Removing a comic hides folder files
-  (`hidden`, kept across scans) and forgets single files. A new file of a book with `hideWhenFound` (set by
-  a restore) starts hidden, and the flag is cleared.
+  (`hidden`, kept across scans) and forgets single files; `removeAll` does that for every comic in a folder.
+  A new file of a book with `hideWhenFound` (set by a restore) starts hidden, and the flag is cleared.
+  `folderOf(uri)` and `nextInFolder(uri, bookId)` serve "Back to library" and Read next.
 - Backup and restore. `library/backup/` is pure (JVM-tested): `Json` (a small reader and writer; org.json is
   stubbed in JVM tests and no serialisation library was added), `BackupFormat` (the `Backup` model, built
   from all the rows by `fromRows`; `write`; `parse`, which checks the whole file first: not a backup, a newer
   `format`, or any bad field refuses it with a message) and `BackupMerge` (the merge rules: the more recently
   read position wins; a page edited on both sides keeps the later `editedAt`, a tie keeps the phone's;
-  comics not in the library are kept for later; removed comics get `hideWhenFound`). `LibraryDao.restore`
-  plans and writes in one ``. `library/Backups.kt` (in `AppContainer`) does the file I/O through
+  comics not in the library are kept for later; removed comics get `hideWhenFound`; finished on either
+  side is finished; the backup's folder sorts are written over the phone's, like the other settings).
+  `finished` (per comic) and `sorts` (top-level list) are optional fields added in 0.3.0, format still 1;
+  a pre-0.3.0 book without `finished` counts as finished if it was left on its last page, and a sort with
+  an unknown mode is skipped. `LibraryDao.restore` plans and writes in one transaction. `library/Backups.kt` (in `AppContainer`) does the file I/O through
   the pickers in MainActivity, restores the view settings into `ReadingStore`, and keeps the backup's
   folders that aren't linked here (`ReadingStore.foldersToRelink`) for the home screen's re-link card.
   **Bump `BackupFormat.VERSION`** only for changes old versions can't read; new optional fields are ignored by
@@ -177,10 +203,29 @@ feature list, controls and roadmap.
   `edit { … }`. `saveEdits` updates the page at once and writes to Room in the background. Saving panels
   identical to the detector's removes the page's saved layout. Position and direction writes failing are
   only logged (tag `Paneru`); a failed layout save shows an error.
-- `home/`: `LibraryViewModel` (library state, scan on start) and `HomeScreen` (cover grid with progress,
-  Add menu, Folders dialog, the ⋮ menu with backup and restore, the re-link card, long-press to remove, an
-  empty-library welcome). Opening goes through `ReaderViewModel.openFromLibrary` (`ComicOpener.fromLibrary`).
-  "Continue reading" only shows for a last comic that isn't in the library.
+  Finished: `ReaderState.isAtEnd` (last page, and its last panel in panel mode or any full-page layout); a
+  state collector calls `BookStore.setFinished` once per comic (`knownFinished`); it's never cleared.
+  `next()` past the end calls `showEnd()`, which looks up `Library.nextInFolder` for the comic's
+  `libraryUri` and sets `ReaderState.end` (`EndOfComic(next: NextComic?)`); `next`, `previous` and editing
+  do nothing while it's up. `readNext()` opens the next comic with `startOpening(stayInReader = true)`, so
+  the reader stays on screen (spinner) instead of flashing the library.
+- `reader/ReaderScreen.kt` end panel: `EndPanel` over the page (dimmed, padded by `controlsOverPage`, bars
+  stay hidden and the controls are hidden when it opens). Its full-screen scrim consumes every gesture
+  (so `readerGestures` ignores them) and a tap closes it; a `BackHandler` registered after the zoom one
+  closes it first. "Back to library" is `onBackToLibrary`: MainActivity awaits
+  `LibraryViewModel.showFolderOf(libraryUri)` and then closes the reader, so the library opens at that folder.
+- `home/`: `LibraryViewModel` and `HomeScreen`. The ViewModel builds the `LibraryTree` from
+  `libraryEntries`, `folders` and `folderSorts` (on `Dispatchers.Default`), and holds the folder stack
+  (`openFolder`, `goUp`, `showFolderOf`; resolved against the tree, so a folder that's gone falls back to
+  its nearest parent) and each folder's grid scroll position, so both survive reading a comic (the home
+  screen is disposed then). `HomeScreen`: a top bar with the folder name and back arrow (and a
+  `BackHandler` going up while not at the top), the sort menu (four modes, then ascending/descending with
+  labels per mode), one `LazyVerticalGrid` per folder (`key(listing.key)`; it saves its scroll on dispose),
+  folder tiles (cover on stacked cards, folder badge, "N comics · N unread", progress), then comic tiles,
+  Add menu, Folders dialog, the ⋮ menu with backup and restore, the re-link and Continue cards (top level
+  only), long-press to remove a comic or a whole folder, and an empty-library welcome. Opening goes through
+  `ReaderViewModel.openFromLibrary` (`ComicOpener.fromLibrary`). "Continue reading" only shows for a last
+  comic that isn't in the library.
 - `reader/PageView.kt`: a Canvas "camera". `focus` (a `PanelRect`) is animated with `animateRectAsState`
   and fitted to the screen; the reader's `Zoom` goes on top through `ZoomGeometry` (`Zoom.None` draws
   exactly the camera's view). The spotlight dims everything outside the camera (the panel, even when
@@ -272,7 +317,7 @@ Since 0.2.0-alpha, releases are signed with Paneru's own **release key**:
 - Never write to the user's linked folders, and never delete their files.
 - Any new detection change gets a synthetic-page test in `PanelDetectorTest` (see the `TestPage` helper).
   Editing changes get tests in `PanelEditsTest`, `PanelEditSessionTest` and `ReadingOrderTest`;
-  zoom maths changes in `ZoomGeometryTest`. Storage
+  zoom maths changes in `ZoomGeometryTest`; library tree and sorting changes in `LibraryTreeTest`. Storage
   logic that can be pure goes in JVM tests (`LayoutRowsTest`, `LegacyImportTest`, ...); anything touching Room
   goes in the instrumented tests (`BookStoreTest`, `LibraryDaoTest`, in-memory databases). Every schema
   change gets a migration and a `MigrationTest` case.
@@ -287,3 +332,6 @@ the extension in `ComicPages.isComicFile`. RAR 5 has no pure-Java reader; it wou
 Milestone 4 so far: bubble-crossed gutters (bordered panels). Still open: borderless panels with bubbles
 across, art bleeding across gutters, overlapping panels, and the optional ML model (a native runtime and a
 trained model with a suitable licence; ask before adding either).
+
+Library (0.3.0): folders, sorting, finished and Read next are done. Left out on purpose for now: mark as
+unread, read again, and moving on to the next comic without asking.

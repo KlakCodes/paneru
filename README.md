@@ -25,8 +25,14 @@ open it and allow the install. Paneru needs Android 8.0 or newer. Releases are e
 - **A library of your comics.** Link one or more folders and Paneru finds the comics in them (and in
   the folders inside them), reading them where they are: nothing is copied into the app, moved or changed.
   You can also add single comics, or use "Open with Paneru" from a file manager.
-- **Cover grid** on the home screen, most recently read first, with a progress bar on each comic and
-  "New" on ones you haven't opened. The folders are checked for new comics each time the app starts.
+- **Folders, as on disk.** The library follows your linked folder's folders, so series stay together
+  (Series → Volumes, or Series → Arc → Volumes). Each folder tile shows a cover, how many comics it holds
+  and how many are unread, and how much of it you've read. Comics show a progress bar, "New" on ones you
+  haven't opened and "Finished" on ones you've read to the end. The folders are checked for new comics
+  each time the app starts.
+- **Sorting** by name (Vol 2 before Vol 10), recently read, date added or unread first, either way round.
+  Each folder remembers its own sort.
+- **Read next.** Going forward past the last page of a comic offers the next one in the same folder.
 - **Automatic panel detection** on each page, run in the background and cached per page.
 - **Panel-by-panel reading.** The view pans and zooms to each panel in turn, and dims the rest of the page.
   The last panel on a page leads to the first panel on the next.
@@ -58,19 +64,48 @@ open it and allow the install. Paneru needs Android 8.0 or newer. Releases are e
 | --- | --- |
 | Link a folder | **Link a folder** (or **Add → Link a folder**), then choose a folder and allow access. |
 | Add one comic | **Add → Add a single comic**. |
-| Read | Tap a cover. |
+| Open a folder | Tap it. The top bar shows its name; the back arrow or Back goes up one level. |
+| Read | Tap a cover. Closing the comic brings you back to the same folder, scrolled to where you were. |
+| Sort | The sort button at the top: **Name**, **Recently read**, **Date added** or **Unread first**, then which way round. |
 | Remove a comic | Long-press its cover. Your place in it is kept and the file isn't deleted. |
+| Remove a folder | Long-press it. Every comic in it leaves the library; your places are kept and no files are deleted. |
 | Look for new comics | The refresh button at the top (it also happens when the app starts). |
 | Unlink a folder | The folder button at the top, then **Unlink**. |
 | Back up | **⋮ → Back up reading data**, then choose where to save the file. Keep a copy off the phone. |
 | Restore | **⋮ → Restore from backup**, then pick a backup file. Link your folders again if asked. |
 
+With one linked folder, the library opens at the top of it. With several, each linked folder is a folder
+of its own at the top. Comics added on their own are always at the top level. Folders with no comics
+anywhere inside them aren't shown, and folders always come before comics.
+
+**Sorting.** Each folder remembers its own order; new folders start on Name (A to Z) and the top level on
+Recently read (most recent first). Folders are sorted by the same rule as comics: by their name, their
+most recently read comic, their newest comic, or whether they have anything unread. **Unread first**
+puts comics you haven't started first, then ones you're reading, then finished ones, by name within each.
+Sorts are kept in backups.
+
+A folder's cover is its first comic in that folder's own order, or, if it has no comics of its own, the
+cover of its first subfolder. "Unread" counts every comic you haven't read to the end.
+
+### Finishing a comic
+
+A comic counts as **finished** when you reach its last page (its last panel, panel by panel). Going
+forward once more (tap or swipe, the manga way round in manga mode) shows a small panel over the page:
+
+- **Finished**, with the comic's title.
+- **Read next**, with the next comic in the same folder by name (whatever order the folder is shown in)
+  and its cover. It opens where you left it, or at the start.
+- **Back to library**, which opens the folder the comic is in.
+
+Back, or a tap outside the panel, closes it and leaves you on the last page. The last comic in a folder,
+comics added on their own and comics opened with "Open with" only offer Back to library.
+
 ### Controls
 
 | Gesture | Western (left to right) | Manga (right to left) |
 | --- | --- | --- |
-| Tap right third / swipe left | Next | Previous |
-| Tap left third / swipe right | Previous | Next |
+| Tap right third / swipe left | Next (past the last page: the end panel) | Previous |
+| Tap left third / swipe right | Previous | Next (past the last page: the end panel) |
 | Tap the middle | Show or hide the controls (and the status and navigation bars with them) | Same |
 | Swipe in from the top or bottom edge | Show the status and navigation bars briefly, over the page | Same |
 | Zoom | Pinch, or double-tap the middle. While zoomed, drag with one finger to look around; double-tap again to go back | Same |
@@ -182,6 +217,16 @@ pages.
   unlink the folder and link it again, or add the file on its own.
 - Comics opened with "Open with" from a file manager aren't added to the library (unless they're also in a
   linked folder); they appear under **Continue reading** until you open another comic.
+- **Removing a folder** takes out the comics in it now. Comics added to that folder later still appear
+  (and bring the folder back).
+- **The same comic in two folders** appears in both, sharing one reading position.
+- **Finished stays finished:** there's no "mark as unread" yet, and going back to the start of a finished
+  comic doesn't undo it. **Read next** only looks in the comic's own folder, never the next folder, and
+  never moves on by itself.
+- **Read next goes by file name.** Comics whose names don't sort in reading order (e.g. "One", "Two",
+  "Three") are offered in name order.
+- After updating from 0.2.0, the first scan puts your comics into their folders (it only lists the
+  folders, without reading the comics again); until it's done they all appear at the top level.
 - Detection results aren't saved: pages without hand edits are detected again each time they're opened
   (it's fast). Positions, directions and hand-edited layouts are kept in a database in the app's storage,
   so they go if the app is uninstalled or its storage is cleared: make a backup (**⋮ → Back up reading data**)
@@ -212,18 +257,19 @@ app/src/main/java/com/klakcodes/paneru/
 │                            one-pass reading for the library (ComicInspector),
 │                            ComicSource (random access, read in place), ComicFiles (opening content Uris),
 │                            page rules (ComicPages), NaturalOrder
-├── library/                 BookStore (per-comic data in Room: position, direction, edited panels),
-│   │                        Library (linked folders, scanning, covers), ComicOpener (which comic to open, and how),
+├── library/                 BookStore (per-comic data in Room: position, direction, finished, edited panels),
+│   │                        Library (linked folders, scanning, covers), LibraryTree (folders, sorting and
+│   │                        read next, pure Kotlin), ComicOpener (which comic to open, and how),
 │   │                        Backups, ReadingStore (app settings), the one-time import from pre-Room storage
 │   ├── backup/              The backup file (JSON) and the restore merge rules (pure Kotlin)
 │   └── db/                  Room database, entities and DAO
 ├── panels/                  PanelDetector, ReadingOrder, PanelEdits and PanelEditSession (all pure Kotlin),
 │                            and Bitmap → greyscale conversion
-├── reader/                  ReaderViewModel (state, navigation, caching), ReaderScreen (bars), ReaderGestures,
+├── reader/                  ReaderViewModel (state, navigation, caching), ReaderScreen (bars, end panel), ReaderGestures,
 │                            FullScreen (hiding the system bars while reading),
 │                            ReaderZoom and ZoomGeometry (pinch-to-zoom; the maths is pure Kotlin),
 │                            PageView (the animated camera, spotlight and outlines), EditPanelsScreen
-├── home/                    The library screen (cover grid) and its LibraryViewModel
+├── home/                    The library screen (folders and covers, sorting) and its LibraryViewModel
 └── ui/theme/                Dark Material 3 theme with dynamic colour
 art/                         The app icon as an SVG and the 512px Play Store image
 app/schemas/                 Exported Room schemas (checked in, for testing future migrations)
