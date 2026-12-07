@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.5.0-alpha — 7 December 2026
+
+Smarter panel detection, double-page spreads and a two-page view.
+
+This version installs over 0.4.0-alpha and keeps your places, panel fixes, folders and settings.
+
+### New
+
+- **Text pages are shown whole.** Essays, letters pages, credits and covers used to be cut into blocks of
+  text, as if each were a panel. Paneru now spots pages that are mostly lettering and shows them whole.
+- **Better at untidy gutters.** Panels are now found across gutters that slope a little, that are slightly
+  staggered, or that thin pieces of art (a tentacle, a torn panel edge) run across. Pages you fixed by hand
+  keep your fixes.
+- **Double-page spreads.** A page that's wider than it is tall is treated as a spread: its panels are read
+  across its whole width, in the comic's reading direction. When it's shown whole on an upright phone,
+  Paneru suggests turning the phone (once per comic; close the hint with ✕).
+- **Two-page view**, in the reader's bottom bar, for spreads split over two pages and for reading in
+  landscape. Pages appear side by side in reading order (in manga, the first page on the right): the cover
+  on its own, then 2–3, 4–5 and so on. If a spread comes out split, **Shift pairing by one page** pairs them
+  1–2, 3–4 instead. Panel by panel reads across both pages, so a spread's panels follow on across the
+  fold. Each comic remembers both choices, and they're kept in backups.
+- **Developer options** (in Settings → About, tap the version 7 times) can export the pages you've fixed,
+  and a sample of others, to a folder, for checking panel detection on a computer. You don't need this to
+  read comics. The pages are from your comics, so keep them to yourself.
+
+### Good to know
+
+- **Edit panels works on one page at a time.** On two pages side by side it asks you to turn off Two-page
+  view first.
+- Two-page view pairs pages by number. If a comic has a spread already drawn as one wide page, the pages
+  after it may pair up the wrong way round: tap **Shift pairing by one page** there.
+- Zooming into two pages side by side doesn't sharpen the picture the way it does for one page.
+- Panels whose borders touch, with no gap between them for part of the way, are still found as one panel.
+  Fix those with **Edit panels**.
+- Backups from this version can be restored by 0.4.0 (which ignores the two-page settings), and older
+  backups restore fine here.
+
 ## 0.4.0-alpha — 7 December 2026
 
 Paneru has its own look, a Settings screen, and can now back itself up.

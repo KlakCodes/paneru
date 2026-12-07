@@ -15,6 +15,12 @@ feature list, controls and roadmap.
   `adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk`,
   `adb shell am instrument -w com.klakcodes.paneru.test/androidx.test.runner.AndroidJUnitRunner`.
   On a clean checkout, build the app once before the test APK: the Room schema folder must exist first.
+  If the phone has a **release** install (the user's own phone does), a debug APK won't install over it. Run them
+  against a release build instead: `./gradlew assembleRelease assembleReleaseAndroidTest -Ppaneru.testBuildType=release`,
+  `adb install -r` both APKs (`apk/release/app-release.apk`, `apk/androidTest/release/app-release-androidTest.apk`;
+  uninstall `com.klakcodes.paneru.test` first if it was debug-signed: it holds no data), then the same `am instrument`.
+  In PowerShell, quote `-P` arguments with dots (`'-Ppaneru.testBuildType=release'`).
+- Detection report on the user's private test set: `./gradlew detectionReport` (see "Detection test set").
 
 ## Stack and build
 
@@ -50,6 +56,23 @@ feature list, controls and roadmap.
   ≥ `minBubbleSideFraction`, and no blocked run's edge is a border with `outside` alongside it for more than
   `maxBubbleEdgeFraction` (that's another panel). Measure before tuning: on the user's real library it
   fixed the target case and changed nothing else for the worse (137 pages).
+- Tilted gutters (`tiltedGutters`, 0.5.0), the last cut tried per region (after bubble columns): rows then
+  columns along straight lines whose ends differ by ≤ `maxTilt` (2.5%) of the length, blocked (not `open`)
+  for ≤ `maxTiltBlock` with no blocked run > `maxTiltRun` (both 10%). Guards, each from a real regression:
+  only lines ≥ a quarter of the page's long side (`minTiltLength`; short ones pass through light art), only
+  `open` background (with `outside` alone, the stretch between two strokes across a gutter is walled in),
+  and the band of good start lines ≤ `maxThin` thick (a wide band of the page colour inside a splash isn't
+  a gutter). The part before a gutter ends at its first line's lowest point, the part after starts at its
+  last line's highest, so tilted neighbours overlap slightly rather than being clipped.
+- Text pages (0.5.0): `solid` = not `outside`, eroded (square, `erodeFraction` 1% of the long side,
+  `erode` is two O(n) passes, off-page counts as set). A region "has a core" if ≥ `minSolidShare` (5%) of
+  it survives. If at most one region has a core, the page is shown whole (lettering is thin strokes). 0.2
+  was too high: a real panel on white scored 0.17. An erosion-based split into "cores" was tried for art
+  across gutters and removed: it changed nothing on the test set.
+- Measured on the test set (0.5.0): hand-fixed pages perfect 2 → 10 of 31, matched panels 22 → 38 of 101;
+  samples unchanged except two improvements. 23 of the 31 fixed pages are one comic (`#1_7fbb5c`), and the
+  tilted-gutter gain is all from it, so treat it as one artist. The main failure left is panels whose
+  borders touch (no gutter for part of the way); edge-following would be needed, and looked fragile.
 - `panels/ReadingOrder.kt`: the one reading-order implementation (rows first, then left-to-right or
   right-to-left within a row), shared by the detector's blob pass and the editor's "Auto order".
 - `panels/PanelEdits.kt` and `panels/PanelEditSession.kt`: pure Kotlin, no Android imports. `PanelEdits` has
@@ -57,6 +80,31 @@ feature list, controls and roadmap.
   panel hit tests). `PanelEditSession` is the immutable state of an edit: working panels, selection, tool,
   ordering progress and undo history (capped at 50). Every action returns a new session.
 - `panels/BitmapGray.kt` shrinks a page to 800px on its long side and converts it to greyscale for detection.
+  `toGrayImage(maxSide)` takes a size; `detectionSizeForPair()` gives a wide image (a spread or a joined pair)
+  about 800px of height, up to 1600 wide, so each page keeps its usual detail.
+- Detection test set (0.5.0). `detection/TestPageFile.kt` (pure): `TestPage` (kind Edited or Sample, bookId,
+  title, 0-based `pageIndex` written as 1-based `page`, pageCount, direction, panels as [l,t,r,b] in order,
+  image file name), `baseName` `edited-<bookId>-p<page>`, and `pickSamples` (spread across comics, edited
+  pages skipped). `detection/DetectionExport.kt` (Android, in `AppContainer`): Settings → About, tap the
+  version 7 times (`ReadingStore.developerMode`) → Developer → Export: a folder from OpenDocumentTree
+  (persisted read+write only during the export), a new `paneru-detection-YYYY-MM-DD-HHmm` subfolder, each
+  page a 1600px JPEG (92) + JSON; samples are up to 100 pages of read comics with the detector's output
+  then. Comics are opened through `ComicOpener.fromLibrary`, so "Open with" comics are skipped.
+  The JVM side is in test sources: `DetectionScore` (`DetectionScoreTest`: ≤1 panel = full page; greedy
+  one-to-one matching at IoU ≥ 0.8; merged = an unmatched detection holding ≥ 2 expected panels (75% of
+  each), split the other way; order = pairwise concordance of matched panels) and `DetectionReport`
+  (skipped unless `paneru.testset` is set; loads JPEGs with ImageIO, bilinear to 800px, the same grey
+  formula; writes `detection-report/` (index.html with SVG boxes, summary.txt, results.json, baseline.json
+  with `-Ppaneru.saveBaseline`) next to the test set). The `detectionReport` Gradle task runs it, passing
+  `paneru.testset` from the user-level gradle.properties (or `-P`, or a gitignored `detection-testset/`).
+  The PC and the phone shrink images slightly differently, so ~3% of samples differ from the phone's output
+  before any change; compare against a baseline made on the PC. Samples are the old detector's output, not
+  the truth: look at changed samples before calling them regressions.
+  The user's test set is at `C:\Users\HarrisonClark\paneru-testset` (its path is in
+  `~/.gradle/gradle.properties` as `paneru.testset`).
+  **Never commit test pages or reports**: they're the user's own comics. `.gitignore` covers
+  `/detection-testset/`, `paneru-detection-*/`, `detection-report/` and `detection-testset.properties`;
+  check `git status` before every commit. Synthetic pages in `PanelDetectorTest` stay the committed tests.
 - `comic/ComicSource.kt` (pure, `ComicSourcesTest`): a `ComicSource` is a comic's bytes with random access
   (`size`, positional `read`, `openChannel()` giving each reader its own `SeekableByteChannel` position).
   `FileChannelSource` wraps a `FileChannel` (optionally deleting its file on close). `ComicSources` has
@@ -128,8 +176,9 @@ feature list, controls and roadmap.
   `samples/test-pages.cbr`, `.cb7`, `.pdf` and `.epub` were written with it. The `samples/` folder is also the
   androidTest assets, and `SampleComicsTest` checks every sample reads the same as the CBZ on the phone (PDF
   pages by shape and colour, since they're drawn rather than decoded).
-- `library/db/`: Room, `paneru.db` (version 4; each migration is tested in `MigrationTest`). `books` (id,
-  title, direction or null if never chosen, page, panel, lastOpenedAt, pageCount, hideWhenFound, finished), `page_layouts` (bookId +
+- `library/db/`: Room, `paneru.db` (version 5; each migration is tested in `MigrationTest`). `books` (id,
+  title, direction or null if never chosen, page, panel, lastOpenedAt, pageCount, hideWhenFound, finished,
+  twoPage, shiftPairs; migration 4 → 5 adds the last two, off), `page_layouts` (bookId +
   pageIndex, the direction the panels were ordered for, editedAt: 0 for edits before version 3), `layout_panels` (bookId + pageIndex + position, rect
   in columns x0/y0/x1/y1, since LEFT and RIGHT are SQL keywords), `folders` (tree Uri, name, addedAt),
   `library_files` (document Uri, folderUri or null for a single added comic, name, size, lastModified,
@@ -178,6 +227,8 @@ feature list, controls and roadmap.
   comics not in the library are kept for later; removed comics get `hideWhenFound`; finished on either
   side is finished; the backup's folder sorts are written over the phone's, like the other settings).
   `finished` (per comic) and `sorts` (top-level list) are optional fields added in 0.3.0, format still 1;
+  `twoPage` and `shiftPairs` (per comic, 0.5.0) are optional too (missing = off, wrong type = DAMAGED) and
+  merge with the position: the more recently read side's values win;
   a pre-0.3.0 book without `finished` counts as finished if it was left on its last page, and a sort with
   an unknown mode is skipped. `LibraryDao.restore` plans and writes in one transaction. `library/Backups.kt` (in `AppContainer`) does the file I/O through
   the pickers in MainActivity, restores the view settings into `ReadingStore`, and keeps the backup's
@@ -198,7 +249,9 @@ feature list, controls and roadmap.
   reading" (id, title, and its library Uri if it has one), `wasReading` (set while a comic is open; if the app restarts with it set, the
   ViewModel reopens the comic), the last-used direction, the whole-pages and
   outlines settings, the folders to link again after a restore, `importedToRoom`, the Settings screen's
-  `settings` (`StateFlow<AppSettings>`, changed with `updateSettings`, enums stored by name) and `autoBackup`
+  `settings` (`StateFlow<AppSettings>`, changed with `updateSettings`, enums stored by name), `developerMode`,
+  the comics that have had the spread hint (`isSpreadHinted`/`markSpreadHinted`, the newest 500, not backed
+  up), and `autoBackup`
   (`StateFlow<AutoBackupState>`: folder, last backup, fingerprint, last check, failures; written with
   `commit()` since the worker can be stopped any time). No DataStore: prefs were enough.
 - Settings. `settings/AppSettings.kt` (pure, `AppSettingsTest`): `ThemeMode`, `ColourChoice` (Paneru /
@@ -209,7 +262,8 @@ feature list, controls and roadmap.
   "today 09:12"). `SettingsScreen`/`SettingsViewModel`: shown by MainActivity instead of the library while
   `showSettings` (saved in the instance state; the notification's `ACTION_SHOW_SETTINGS` intent sets it).
   About lists font and library licences; the OFL text is `res/raw/ofl.txt` (Roboto Flex's, also covering
-  the Noto Sans CJK shapes in the icon).
+  the Noto Sans CJK shapes in the icon). Tapping the version 7 times shows the Developer section (the
+  detection export, with progress); its notices share the screen's one notice line.
 - Reader settings: `ReaderScreen` takes `AppSettings`. Keep screen on: `FLAG_KEEP_SCREEN_ON` in a
   DisposableEffect, only while ReaderScreen is composed. Volume buttons: `MainActivity.onKeyDown/onKeyUp`
   (not `dispatchKeyEvent`, which lint flags as restricted on ComponentActivity) consume volume keys only while
@@ -243,6 +297,18 @@ feature list, controls and roadmap.
   only logged (tag `Paneru`); a failed layout save shows an error.
   Finished: `ReaderState.isAtEnd` (last page, and its last panel in panel mode or any full-page layout); a
   state collector calls `BookStore.setFinished` once per comic (`knownFinished`); it's never cleared.
+  Two-page view (0.5.0): `ReaderState.twoPage`/`shiftPairs` (per comic, from `BookStore.open`, saved with
+  `setPageView`); `pageIndex` is then the view's first page and `shownPages` is 1 or 2. `reader/PagePairs.kt`
+  (pure, `PagePairsTest`): views (cover alone then 2+3..., or shifted 1+2...; `viewStart`, `pagesOf`,
+  `next`, `previous`), `isSpread` (wider than 1.15 × tall) and `join` (two layouts into one, first page's
+  panels first, a full page counting as one panel). `loadView` joins a pair into one bitmap (`joinPages`:
+  same height, ≤ `maxPageSide` long side; in manga the first page on the right), cached by
+  `PageKey(index, joined = direction)` next to single pages; detected as one image unless either page has
+  a saved layout, then `PagePairs.join` of each page's own. A pair's `pageDetail` is 1 (no sharper redraw).
+  `isAtEnd` counts the pages on screen. Edit panels on a pair sets `ReaderState.notice` instead (the screen
+  clears it after 3.5 s). `wideSpread`: one page wider than tall; ReaderScreen shows "Turn your phone for
+  this spread" when it's shown whole, upright, and not yet hinted for the comic (`spreadHintShown`). The
+  page key (zoom, AnimatedContent) is (title, pageIndex, shownPages).
   `next()` past the end calls `showEnd()`, which looks up `Library.nextInFolder` for the comic's
   `libraryUri` and sets `ReaderState.end` (`EndOfComic(next: NextComic?)`); `next`, `previous` and editing
   do nothing while it's up. `readNext()` opens the next comic with `startOpening(stayInReader = true)`, so
@@ -364,6 +430,10 @@ Since 0.2.0-alpha, releases are signed with Paneru's own **release key**:
 - Plain, friendly UI text in British English.
 - No DI framework: shared objects live in `AppContainer` (`PaneruApp.kt`).
 - Never write to the user's linked folders, and never delete their files.
+- **Never commit detection test pages, exports or reports** (the user's own comics). Keep them outside the
+  repo; check `git status` before every commit.
+- Detection changes are measured on the test set before and after (`detectionReport`, against a saved
+  baseline), with timings; say when a gain comes from one or two comics.
 - Any new detection change gets a synthetic-page test in `PanelDetectorTest` (see the `TestPage` helper).
   Editing changes get tests in `PanelEditsTest`, `PanelEditSessionTest` and `ReadingOrderTest`;
   zoom maths changes in `ZoomGeometryTest`; library tree and sorting changes in `LibraryTreeTest`; settings
@@ -380,9 +450,15 @@ EPUB) is done; only RAR 5 is left. An archive format means a `PageArchive` imple
 the extension in `ComicPages.isComicFile`. RAR 5 has no pure-Java reader; it would need a native library
 (e.g. libarchive), which the README advertises not having, so ask first.
 
-Milestone 4 so far: bubble-crossed gutters (bordered panels). Still open: borderless panels with bubbles
-across, art bleeding across gutters, overlapping panels, and the optional ML model (a native runtime and a
+Milestone 4 so far: bubble-crossed gutters (bordered panels); text pages, tilted gutters and thin art across
+gutters (0.5.0, measured on the test set). Still open: touching panels (no gutter for part of the way, the
+main failure on the test set), borderless panels with bubbles across, big art bleeding across gutters,
+overlapping panels, and the optional ML model (a native runtime and a
 trained model with a suitable licence; ask before adding either).
+
+Spreads (0.5.0): wide pages and two-page view are done. Left out: spotting split spreads to suggest
+two-page view (no split spreads in the test set to measure it on), and pairing around a page that's already
+a spread.
 
 Library (0.3.0): folders, sorting, finished and Read next are done. Left out on purpose for now: mark as
 unread, read again, and moving on to the next comic without asking.

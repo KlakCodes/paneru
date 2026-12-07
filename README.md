@@ -45,7 +45,14 @@ open it and allow the install. Paneru needs Android 8.0 or newer. Releases are e
   Moving to another panel or page glides back to the normal view.
 - **Whole-page mode**, and a **"Show detected panels"** overlay that draws numbered boxes, so you can see
   what the detector found.
-- Splash pages, and pages where nothing useful is found, are shown whole.
+- Splash pages, and pages where nothing useful is found, are shown whole. So are **text pages, credits and
+  covers**: pages that are mostly lettering aren't cut into blocks of text.
+- **Double-page spreads.** A page wider than it is tall is treated as a spread: its panels are found across
+  its whole width, in reading order. Shown whole on an upright phone, it suggests turning the phone (once
+  per comic).
+- **Two-page view**, for spreads split over two pages, and for reading in landscape: two pages side by
+  side, in reading order (the first page on the right in manga). Panel by panel reads across both pages.
+  Each comic remembers whether it's on, and how its pages pair up.
 - **Fix detection by hand** with **Edit panels**: split, merge, add, delete, move, resize and reorder the
   panels on a page. Fixes are saved per page of each comic and used from then on, also after a restart.
   The page line in the bottom bar ends in "· edited" on pages you've fixed.
@@ -54,7 +61,7 @@ open it and allow the install. Paneru needs Android 8.0 or newer. Releases are e
   a renamed or moved comic, or the same comic in two folders, keeps one reading position.
 - **Opens big comics quickly.** Comics in the library are read straight from where they are, a page at a
   time, so a 500 MB comic starts about as fast as a small one.
-- **Back up and restore** your places, reading directions, edited panels and settings to a small file
+- **Back up and restore** your places, reading directions, edited panels, two-page view and settings to a small file
   you keep wherever you like. Restoring adds the backup to what's on the phone (the more recently read
   place wins), and offers to link your folders again.
 - **Automatic backups**, daily or weekly, into a folder you choose, only when something has changed.
@@ -107,6 +114,19 @@ forward once more (tap or swipe, the manga way round in manga mode) shows a smal
 Back, or a tap outside the panel, closes it and leaves you on the last page. The last comic in a folder,
 comics added on their own and comics opened with "Open with" only offer Back to library.
 
+### Two-page view
+
+Show the controls (tap the middle), then tap **Two-page view**. Pages are shown side by side: the first page
+(usually the cover) on its own, then 2–3, 4–5, and so on. If a spread comes out split across two views
+(its left half with one page, its right half with the next), tap **Shift pairing by one page** to pair them
+1–2, 3–4, ... instead. Both are remembered for each comic and kept in backups.
+
+Panel by panel reads the pair as one picture, so a spread's panels are read across the fold. If either page
+has panels you fixed by hand, each page keeps its own panels instead: the first page's, then the
+other's. **Edit panels** works on one page at a time: turn off Two-page view to edit a page (the cover,
+shown alone, can be edited as it is). Two-page view is meant for landscape; on an upright phone the pages
+come out small.
+
 ### Settings
 
 Open them with **⋮ → Settings** in the library.
@@ -121,7 +141,7 @@ Open them with **⋮ → Settings** in the library.
 | **Tap zones** | "Follow reading direction" (in manga the left side goes forward) or "Left side always goes back". Swipes always follow the reading direction. |
 | **Reading direction for new comics** | Same as the last comic (the default), Western or Manga. Comics you've read before keep their own. |
 | **Automatic backups** | On or off, the **backup folder**, **how often** (daily or weekly) and how many to **keep** (5, 10 or 30). **Back up now** makes one straight away. Below them: when the last backup was made, or why it couldn't be. |
-| **About** | The version, a link to this repository, and the licences of the bundled fonts and libraries. |
+| **About** | The version, a link to this repository, and the licences of the bundled fonts and libraries. Tapping the version 7 times shows **Developer** options (below). |
 
 **Automatic backups** are the same file as **Back up reading data**, named
 `paneru-backup-YYYY-MM-DD-HHmm.json`. A scheduled backup is only made when something has changed (a page
@@ -172,6 +192,21 @@ Panels smaller than about 3% of the page's width or height are ignored. A page s
 just one, is shown whole. Saving a page that matches what the detector found turns it back into an
 automatic page.
 
+### Developer options: detection test pages
+
+For working on panel detection. In **Settings → About**, tap the version 7 times; a **Developer** section
+appears at the bottom (**Hide developer options** puts it away). **Export…** asks for a folder and makes a
+`paneru-detection-YYYY-MM-DD-HHmm` folder in it with:
+
+- every page you've fixed with Edit panels: the page as a JPEG (about 1600px on its long side) and a JSON
+  file with your panels (0..1 of the page, in reading order), the reading direction, the comic's title and
+  the page number;
+- up to 100 random pages you never edited, from comics you've read, with what the detector finds on them
+  now, to catch changes for the worse.
+
+Only comics in the library can be exported (comics opened with "Open with" are left out). These are pages
+from your comics: keep them to yourself. See **Building from source** for checking detection against them.
+
 ## Building from source
 
 1. Open the `Paneru` folder in Android Studio and let Gradle sync. The build versions are the same as
@@ -179,6 +214,14 @@ automatic page.
 2. Run the unit tests: `./gradlew test` (on Windows: `.\gradlew test`).
 3. Run the app, copy the `samples/test-pages` comics (CBZ, CBR, CB7, PDF and EPUB) or comics you own into a folder on the phone, and link that
    folder. Turn on **Show detected panels** to check what was found.
+4. To measure detection on your own pages: export them (**Developer options** above), copy the folder to
+   the computer **outside this repository**, and add `paneru.testset=C:/path/to/the/folder` to your
+   user-level `~/.gradle/gradle.properties`. Then `./gradlew detectionReport` prints, for your fixed pages
+   and the sample pages separately: pages right, panels matched (overlapping their right box by 80% or
+   more, as intersection over union), missed, extra, merged and split panels, reading order, timing and
+   the worst pages. It writes `detection-report/index.html` next to the test set, with your boxes and the
+   detector's drawn on every page. `-Ppaneru.saveBaseline` keeps a run as the baseline later runs compare
+   against, page by page. Test pages are never committed.
 
 ## App icon
 
@@ -205,12 +248,21 @@ for Android 13+ themed icons.
      another panel rather than a bubble.
 
    Bubble-crossed rows are tried before clean columns, so a grid still reads row by row.
-5. A region with no gutters left goes through a **blob pass**. Slanted or irregular panels have no straight
+5. **Tilted and blocked gutters.** Still nothing? Rows, then columns, are looked for along straight lines
+   that may tilt a little (2.5%) and may be blocked for a short way (up to 10%, by thin art, a tentacle or a
+   torn panel edge). The line must run through page background, be at least a quarter of the page long,
+   and the band of such lines must be no thicker than a gutter: a wide stripe of the page colour in a
+   picture isn't a gutter.
+6. A region with no gutters left goes through a **blob pass**. Slanted or irregular panels have no straight
    gutter, but each one is its own connected shape. If the region splits cleanly into a few big shapes that
    fill most of it, each shape becomes a panel.
+7. **Text pages.** Everything that isn't background is shrunk by 1% of the page, which wipes out lettering
+   (thin strokes) but leaves panels and solid pictures. If at most one region found has anything left, the
+   page is lettering around one picture at most (an essay, letters, credits, a cover), and it's shown whole.
 
 Rows are always cut before columns, so the order the recursion produces is already the reading order for
-most layouts. Detection runs on an 800px copy of the page, which takes a few milliseconds.
+most layouts. Detection runs on an 800px copy of the page (a spread, or two pages side by side, get about
+800px of height), which takes about 30 ms on a PC.
 
 The detector has no Android imports, so `PanelDetectorTest` runs as a plain JVM test and draws its own fake
 pages.
@@ -234,12 +286,16 @@ pages.
 - **Solid CBRs and CB7s** (CB7s nearly always are) have to be unpacked in order, so jumping far ahead in
   one takes a moment the first time.
   Unpacked pages are kept in the app's cache while the comic is open, then deleted.
-- **Speech bubbles across gutters** are handled between bordered panels. Between **borderless** panels, or
-  when a piece of art (not a bubble) bleeds across the gutter, the panels on either side are still joined
-  into one. Fix those with **Edit panels → Split**.
-- **Overlapping panels** (one panel's corner drawn over another, with no gutter between them) are found as
-  one panel.
+- **Speech bubbles across gutters** are handled between bordered panels. Between **borderless** panels the
+  panels on either side are still joined into one. Thin art across a gutter is handled; a big piece of art
+  bleeding across one isn't. Fix those with **Edit panels → Split**.
+- **Panels that touch** (borders drawn right against each other, with no gutter for part of the way, or a
+  gutter that narrows to nothing) and **overlapping panels** are found as one panel.
 - **Borderless art on a white background** can be over- or under-split.
+- **Text pages** with a big picture as well (an essay beside a drawing) can still be cut into blocks.
+- **Two-page view pairs pages by number:** a page that's already a spread on its own still gets paired
+  with its neighbour (use **Shift pairing by one page** around it). Paneru doesn't spot split spreads or
+  suggest two-page view by itself. Zooming into a pair doesn't draw it again sharper, as it does for one page.
 - **Some storage apps can't be read in place** (a few cloud drives and file managers only hand over a
   stream). Comics from those are copied into the app's cache while open, so a large one takes a moment
   to open; the copy is deleted when you close it. Comics opened with "Open with" from a file manager are
@@ -276,7 +332,7 @@ pages.
   pixel of the page image, but always at least 2x), so they don't go blurry. A page is never sharper than its image: deep zoom
   on a low-resolution scan still looks soft, and PDF pages that are themselves pictures (most comic
   PDFs) are only as sharp as those pictures. Drags while zoomed don't glide on after the finger lifts.
-- **Edit panels works on one page at a time** and on whole rectangles only: no slanted or polygon panels,
+- **Edit panels works on one page at a time** (not on a pair in two-page view) and on whole rectangles only: no slanted or polygon panels,
   no zooming while editing, and only one panel can be moved at a time.
 - **Automatic backups aren't to the minute:** Android runs them when it suits the battery, so a daily
   backup can come a few hours late, and none is made while the battery is low. A cloud folder works only
@@ -306,12 +362,14 @@ app/src/main/java/com/klakcodes/paneru/
 │   │                        ReadingStore (app settings), the one-time import from pre-Room storage
 │   ├── backup/              The backup file (JSON) and the restore merge rules (pure Kotlin)
 │   └── db/                  Room database, entities and DAO
+├── detection/               The detection test page export (Developer options) and its page format (pure Kotlin)
 ├── panels/                  PanelDetector, ReadingOrder, PanelEdits and PanelEditSession (all pure Kotlin),
 │                            and Bitmap → greyscale conversion
 ├── reader/                  ReaderViewModel (state, navigation, caching), ReaderScreen (bars, end panel), ReaderGestures,
 │                            FullScreen (hiding the system bars while reading),
 │                            ReaderZoom and ZoomGeometry (pinch-to-zoom; the maths is pure Kotlin),
-│                            PageView (the animated camera, spotlight and outlines), EditPanelsScreen
+│                            PageView (the animated camera, spotlight and outlines), EditPanelsScreen,
+│                            PagePairs (two-page view: pairing and joined panels, pure Kotlin)
 ├── home/                    The library screen (folders and covers, sorting) and its LibraryViewModel
 ├── settings/                The Settings screen, its ViewModel, and the settings and backup-status rules (pure Kotlin)
 └── ui/theme/                Paneru's colours (light, dark, reader), Roboto Flex headings, shapes
@@ -334,6 +392,8 @@ samples/test-pages.epub      The same five pages as a fixed-layout EPUB (written
   ~~EPUB comics.~~ Done. Still to do: RAR 5 (which needs a native library such as libarchive, or a
   different Java decoder).
 - **Milestone 4: smarter detection.** ~~Handle speech bubbles that cross gutters.~~ Done (bordered panels).
-  Optionally add an on-device ML panel model (TensorFlow Lite or ONNX) for hard pages, with XY-cut as the
+  ~~Text pages, tilted gutters and thin art across gutters, measured on a private test set.~~ Done. Still to
+  do: touching and overlapping panels, borderless panels with bubbles across. Optionally add an on-device ML panel model (TensorFlow Lite or ONNX) for hard pages, with XY-cut as the
   fallback.
-- **Later:** double-page spreads, reading-progress sync, and smoother page-turn animations between panels.
+- ~~**Double-page spreads** and two-page view.~~ Done.
+- **Later:** reading-progress sync, and smoother page-turn animations between panels.
